@@ -19,6 +19,22 @@
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
  },
+ "2BASIC_O88": {
+  "sources": [
+   "apps/2basic"
+  ],
+  "stamped": "492027cb4",
+  "strings": "2079aa734d94a001",
+  "why": "carried from the web guide, where they were first written; LIST/RUN/HELP, 288 lines, 32,767, OPEN/ADD/REMOVE/SAVE AS and RESGUIDE.TXT checked against apps/2basic"
+ },
+ "2BRES_O88": {
+  "sources": [
+   "apps/2basic"
+  ],
+  "stamped": "492027cb4",
+  "strings": "2079aa734d94a001",
+  "why": "carried from the web guide, where they were first written; LIST/RUN/HELP, 288 lines, 32,767, OPEN/ADD/REMOVE/SAVE AS and RESGUIDE.TXT checked against apps/2basic"
+ },
  "APPDATA": {
   "sources": [],
   "stamped": "e4576a70",
@@ -152,6 +168,14 @@
   "strings": "945242275f9dc221",
   "why": "About card gained a credit line (ec45f031, and Desk Calendar's 'by jggonz'); the page's About description now says it shows who made it"
  },
+ "BREADXT_O88": {
+  "sources": [
+   "apps/breadxt"
+  ],
+  "stamped": "492027cb4",
+  "strings": "b6ae43b5917b6bff",
+  "why": "the web guide's screenshot added; text unchanged"
+ },
  "BROWSER_HTM": {
   "sources": [],
   "stamped": "e4576a70",
@@ -162,9 +186,17 @@
   "sources": [
    "apps/browser"
   ],
-  "stamped": "60b0d6f0c",
-  "strings": "511e2c056170a587",
-  "why": "restamp at #389's squash; the branch stamp 80235ef47 is not in main's history. Strings unchanged."
+  "stamped": "eb98bddb5",
+  "strings": "7932a94cf472f150",
+  "why": "Verified monochrome still, animation, and window and full-screen dither choices against the displays."
+ },
+ "BYTEOPLY_O88": {
+  "sources": [
+   "apps/byteopoly"
+  ],
+  "stamped": "492027cb4",
+  "strings": "ad32fa0d2ff4185c",
+  "why": "the web guide's screenshot added; text unchanged"
  },
  "C64": {
   "sources": [],
@@ -232,9 +264,9 @@
   "sources": [
    "apps/chart"
   ],
-  "stamped": "6d53446d",
+  "stamped": "79f0ab835",
   "strings": "865c1b184df0f478",
-  "why": "checked against apps/chart/chart.asm: Data menu offers a file's named ranges (SYLK and BIFF), first sheet of a workbook, .XLS not read, Sheet's save formats named; no capture run"
+  "why": "CGA pie presentation and the square-pixel 240 by 160 BMP export."
  },
  "CITY_PCX": {
   "sources": [],
@@ -276,12 +308,6 @@
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
  },
- "CPWIDE_DAT": {
-  "sources": [],
-  "stamped": "242d42709",
-  "strings": null,
-  "why": "first page: written from SPEC.md 135.6-135.7 and drivers/catalog.toml"
- },
  "CPWIDE_DRV": {
   "sources": [
    "kernel/cpwide.inc",
@@ -289,17 +315,17 @@
    "kernel/cpw_vid.inc",
    "kernel/cpw_thm.inc"
   ],
-  "stamped": "242d42709",
-  "strings": "f88cbb8a26ef502d",
-  "why": "first page: written from SPEC.md 135 and the cpw* sources' strings (page list, Drivers, Display with Test..., Theme)"
+  "stamped": "52a344c85",
+  "strings": "0c56c48b990e126e",
+  "why": "added the Wallpaper page (gallery, preview, file information, Apply, toasts); no Browse"
  },
  "CTRL_DRV": {
   "sources": [
    "kernel/ctrl.inc"
   ],
-  "stamped": "51ded3c12",
-  "strings": "9ad9501242322293",
-  "why": "Checked keyboard page, CP850 text and module disk/lifetime behavior against the implemented UI; VESA behavior is unchanged by the appended category"
+  "stamped": "c3f78a768",
+  "strings": "841ecd84ecac7f67",
+  "why": "Checked the Dock page labels and controls and documented its initial CGA selections and saved choices."
  },
  "CWORD": {
   "sources": [],
@@ -365,9 +391,9 @@
   "sources": [
    "kernel/dockmod.inc"
   ],
-  "stamped": "e4576a70",
+  "stamped": "c3f78a768",
   "strings": "075d3ddf5a3a826e",
-  "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
+  "why": "Checked CGA dock startup, saved edge and auto-hide choices, and module lifetime against the boot and Control Panel paths."
  },
  "DOCS": {
   "sources": [],
@@ -509,9 +535,9 @@
   "sources": [
    "apps/frotz"
   ],
-  "stamped": "9deeee7d",
-  "strings": "d537d1f582955449",
-  "why": "Save/Restore Game greyed outside the story's own prompt; Story > Start/Stop Transcript works (stream 2, SCRIPT.TXT on Enter); .SAV double-click refusal; refusal under the splash"
+  "stamped": "bbdc466bf",
+  "strings": "a586fb99696a87b1",
+  "why": "Documented the CGA Read Scrollback action, navigation, return to the story and F2 redraw option."
  },
  "FSCHECK_DRV": {
   "sources": [
@@ -586,17 +612,17 @@
   "sources": [
    "drivers/hdd"
   ],
-  "stamped": "6f9f8a73d",
-  "strings": "12ae53aede3434e9",
-  "why": "Mount takes the logical drives in an extended partition (SPEC 52.4.1) - said in the Mount bullet; Format's unmount-first and the installer's Past BIOS Reach are below the page's detail (the reasons are examples, INSTALL says each greyed line says why)"
+  "stamped": "1994c6304",
+  "strings": "233a23b99bbdbdc1",
+  "why": "Documented the release disk checklist and the prompts to copy each disk."
  },
  "HDD_DRV": {
   "sources": [
    "drivers/hdd"
   ],
-  "stamped": "6f9f8a73d",
-  "strings": "12ae53aede3434e9",
-  "why": "logical drives in an extended partition now mount, after the primaries, up to six: said in the opening paragraph (SPEC 52.4.1); LBA/packet-call reach is below the page's detail"
+  "stamped": "1994c6304",
+  "strings": "233a23b99bbdbdc1",
+  "why": "Checked the Hard Drive page and Install button. The release disk checklist belongs to dedicated Setup media."
  },
  "HELLO_O88": {
   "sources": [
@@ -648,13 +674,21 @@
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
  },
+ "INPUTCHK_O88": {
+  "sources": [
+   "apps/inputchk"
+  ],
+  "stamped": "c9d9cad59",
+  "strings": "941c30ba198a3e7a",
+  "why": "step 3 gains the automatic run's hands-off countdown before the controller check (auto.inc AU_TH); kb_rd's aux-byte filter and the SPEC 139 renumber change nothing a reader sees"
+ },
  "INSTALL_O88": {
   "sources": [
    "apps/install"
   ],
-  "stamped": "8d647b342",
-  "strings": "9e2cf182bfc64738",
-  "why": "apps/install changed only in OS88VER.TXT (release 20261123's date and what-is-new lines); the page quotes neither, so it stands unchanged"
+  "stamped": "cac147255",
+  "strings": "82260420a1ef1e7a",
+  "why": "Release 20261204: checked the manual's USB/CD full-library and floppy checklist text against #444's setup-media.inc strings; only OS88VER.TXT changed besides"
  },
  "INTRO_MID": {
   "sources": [],
@@ -675,6 +709,14 @@
   "stamped": "e4576a70",
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
+ },
+ "JOYSTICK_DRV": {
+  "sources": [
+   "drivers/joy"
+  ],
+  "stamped": "e05031191",
+  "strings": "66c1ea9985056ab4",
+  "why": "new page: written against SPEC 137 and the built Joystick page (labels from drivers/joy/joyui.inc), checked on MartyPC and QEMU looks"
  },
  "KERNEL_SYS": {
   "sources": [],
@@ -706,9 +748,9 @@
   "sources": [
    "apps/lemmings"
   ],
-  "stamped": "24c3d243",
-  "strings": "ad653e4f5adb1ad8",
-  "why": "only an About-card credit line changed (ec45f031 / 'by jggonz'); the page already says the card shows who made it, its credits, or a line about it, so nothing quoted is wrong"
+  "stamped": "0664412ac",
+  "strings": "bf55221b1990d241",
+  "why": "48ddb98ca only makes the Mode row and Play follow the display a two-display desktop will play on (SPEC.md 116.8.1); the page's level of detail names no display choice, and what it says about the Mode row and the adapters is still true"
  },
  "LICENSE": {
   "sources": [],
@@ -721,6 +763,14 @@
   "stamped": "e4576a70",
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
+ },
+ "LIGHTPEN_DRV": {
+  "sources": [
+   "drivers/lightpen"
+  ],
+  "stamped": "d54f9d558",
+  "strings": "4a723b72bbaa470a",
+  "why": "Document the CGA pen switch, tracking resolution and driver selection."
  },
  "LOOM": {
   "sources": [],
@@ -882,9 +932,9 @@
   "sources": [
    "apps/paint"
   ],
-  "stamped": "24c3d243",
-  "strings": "786fe899f9ba6932",
-  "why": "only a rare kern_mega refusal string was added (No LDT entry); below the page's level of detail"
+  "stamped": "79f0ab835",
+  "strings": "7cfd240aa47f9824",
+  "why": "Rectangle and Oval accept Shift when the drag starts."
  },
  "PAPER_TEX": {
   "sources": [],
@@ -926,9 +976,9 @@
   "sources": [
    "apps/pixel"
   ],
-  "stamped": "fc7bc763",
-  "strings": "ff4c286ecfd7d004",
-  "why": "pl_plan1, px_t1for and px_bayer moved to includes the Browser shares; PiXEL byte-identical"
+  "stamped": "eb98bddb5",
+  "strings": "fc73db1056d57970",
+  "why": "Verified monochrome still, animation, and window and full-screen dither choices against the displays."
  },
  "PLAN_O88": {
   "sources": [
@@ -1046,9 +1096,9 @@
   "sources": [
    "apps/runcpm"
   ],
-  "stamped": "87c45da6",
-  "strings": "c7f6d06375d430a5",
-  "why": "files past 64KB open as one huge claim (SPEC 74.3.3): the limits bullet rewritten to the memory rule, the 8MB ceiling and the RAM? message"
+  "stamped": "c68da4582",
+  "strings": "5349b1451f956fca",
+  "why": "Checked the V20/V30 banner and Alt-N native .COM loader against the shipped RunCPM disk and documented both launch paths."
  },
  "SALES_SLK": {
   "sources": [],
@@ -1136,9 +1186,9 @@
   "sources": [
    "apps/snddiag"
   ],
-  "stamped": "7e798409c",
-  "strings": "5a86ccfd83267560",
-  "why": "written from apps/snddiag/snddiag.asm and sdtext.inc: pages, keys, rates, the D8h column's na/--, the autostart and the debug driver"
+  "stamped": "c6b759433",
+  "strings": "424549985b575a3d",
+  "why": "checked against apps/snddiag since d697605: Detect now prints the card's selected DMA channel (1 or 3) where it printed a fixed 1, and adds a rare-case verdict for an ESS chip with an unusable DMA route; the page describes page 1 at a level that already covers both (it never named a channel). The other changes are SPEC cross-reference fixes and the debug disks' new README.TXT, which is not this program's"
  },
  "SOLITAIR_O88": {
   "sources": [
@@ -1292,9 +1342,9 @@
   "sources": [
    "tools/os88imager.py"
   ],
-  "stamped": "e4576a70",
-  "strings": "844554cd614f4179",
-  "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
+  "stamped": "ecae84f06",
+  "strings": "4335b21c7578448a",
+  "why": "Describe building Setup media from the first menu, release naming and target types"
  },
  "TOOL_PROXY": {
   "sources": [
@@ -1373,9 +1423,9 @@
    "kernel/vidext.inc",
    "kernel/ctrl.inc"
   ],
-  "stamped": "51ded3c12",
-  "strings": "f9650272015e5b0e",
-  "why": "Checked keyboard page, CP850 text and module disk/lifetime behavior against the implemented UI; VESA behavior is unchanged by the appended category"
+  "stamped": "d5425f212",
+  "strings": "a425ab9eab9331fd",
+  "why": "Reviewed the VESA mode and activation instructions. The ink selector appears only for an active CGA desktop."
  },
  "VIDEO_O88": {
   "sources": [
@@ -1392,6 +1442,20 @@
   "stamped": "6151b2e8",
   "strings": "4095e5c86a5e295a",
   "why": "the driver passes wheel notches to the kernel (SPEC.md 9.12.8), so the wheel scrolls the front window"
+ },
+ "WALLIMP_O88": {
+  "sources": [
+   "apps/wallimp"
+  ],
+  "stamped": "c7df422a4",
+  "strings": "e4352a12eaf7252e",
+  "why": "the page re-read against wallimp.asm after the toast wait (OK button, closes when the message goes)"
+ },
+ "WALL_DRV": {
+  "sources": [],
+  "stamped": "db464634b",
+  "strings": null,
+  "why": "D12 two wallpapers on 360KB"
  },
  "WAVERACK_O88": {
   "sources": [
@@ -1451,9 +1515,9 @@
   "sources": [
    "apps/win16"
   ],
-  "stamped": "5b15d6e7f",
+  "stamped": "492027cb4",
   "strings": "60b62591a5fcb95f",
-  "why": "WIN16-NEXT round 2: libraries are also found in the shared SYSTEM\\APPDATA\\WIN16 folder and in a folder the program names (SPEC 124.23.1.1, 124.25.22); the rest (odd selectors, DDEML with no server, window properties, the locked-move rule, a background task's message as a toast) is below the page's level of detail or kern_mega-only"
+  "why": "carried back the web guide's corrections: the system volume's drive letter in Needs Sys Disk / Not Saved (ctrl.inc appends it), and WIN16 runs Windows 3.1 programs too"
  },
  "WIN16_TXT": {
   "sources": [
@@ -1524,6 +1588,22 @@
   "strings": null,
   "why": "first stamp: every page written and reviewed for the project guide, 2026-10-17"
  },
+ "XMASCGA_O88": {
+  "sources": [
+   "apps/xmascga"
+  ],
+  "stamped": "15939d536",
+  "strings": "470e559ca0c55978",
+  "why": "Read against the frozen program: started from Decorate > Colour CGA Screen or from the program disk, XMCGA.XPK asked for by name, CGA/EGA/VGA, saves on the program disk, 640KB: all still as written. Changes since the stamp are fixes and rare-case messages below the page's level of detail (a scene opened in two steps, the program-disk prompt, a refused start's wording)."
+ },
+ "XMASTREE_O88": {
+  "sources": [
+   "apps/xmastree"
+  ],
+  "stamped": "15939d536",
+  "strings": "a591e5df2fdf32ed",
+  "why": "Read against the frozen program: selectors (two pages of eight, Use This Space/Tree, Page, Back), toolbox tabs, radio routes, File menu, saves in SYSTEM\\APPDATA on the program disk, the insert-disk prompt, the hard-disk copy all still as written. Changes since the stamp are fixes and rare-case messages below the page's level of detail (program-disk prompts, a hidden-item refusal, key handling, repaint order)."
+ },
  "XMEM_DRV": {
   "sources": [
    "drivers/xmem"
@@ -1539,5 +1619,13 @@
   "stamped": "38069791",
   "strings": "952a5583ac539493",
   "why": "toast messages written as TOASTSTR and over-length ones cut to TOAST_MAX (SPEC.md 59.10.1); no words the page quotes or describes change"
+ },
+ "ZIP_DRV": {
+  "sources": [
+   "drivers/zip"
+  ],
+  "stamped": "90c7a8bec",
+  "strings": "7be26c3fa60742f5",
+  "why": "written from the QA run on MartyPC (SPEC 138, ZIP-PLAN QA): tick, page, copies, eject, protect, no drive"
  }
 }

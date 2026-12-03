@@ -51,9 +51,11 @@ CP_DIVX = 90
 CP_IDRV, CP_DBY1, CP_DROWH, CP_RX = 2, 20, 26, 96  # the Drivers page (hddcp.py)
 HDD_ROW, HDD_PAGE = 1, "Hard Drive"     # drv_tab row 1; drivers/hdd's DSV_CPNAME
 
-# kernel/ctrl.inc's cp_items, kern_big's order (SPEC.md 31.14.2).
+# kernel/ctrl.inc's cp_items, kern_big's order (SPEC.md 31.14.2) - with
+# SPEC.md 136.8's Wallpaper record after Theme (CP_IWAL 6), which moved Dock
+# to 7 and Floppy to 8: a list one short opened Wallpaper's page for "Dock"
 NAMES = ["Scheduler", "Date/Time", "Drivers", "Display", "Sound", "Theme",
-         "Dock", "Floppy"]
+         "Wallpaper", "Dock", "Floppy"]
 
 
 def render(text, tab):
@@ -159,10 +161,23 @@ def main():
             nst = m.read(S("cp_nst"), 1)[0]
             _w, _h, rows = m.vram()
             cx, cy = wx + 1, wy + TITLE_H + 1
-            # the pane's NINE rows (SPEC.md 31.1.5): a machine that shows all
-            # eight static pages (kern_mega's VGA) puts the driver's row ninth
+            # the pane's NINE rows (SPEC.md 31.1.5) hold every row while the
+            # list does not scroll. A machine that shows all nine static
+            # pages (kern_mega's VGA, since Keyboard joined them) puts the
+            # driver's row tenth, so the list scrolls and shows eight from
+            # [cp_ltop]: scroll it into view - selecting nothing, since a
+            # selected row letters on the bar, which is not this row's
+            # subject - and read again
             at = find(rows, cx + CP_IX - 1, cy + CP_I0Y, CP_DIVX - CP_IX,
                       CP_IROWH * 9, render(HDD_PAGE, tab))
+            if at is None:
+                import cpface
+                cpface.scroll_to(m, mo, S, cx, cy - 1, nst, scrolls=True,
+                                 who="cpnames")
+                os88marty.ui_done(m)
+                _w, _h, rows = m.vram()
+                at = find(rows, cx + CP_IX - 1, cy + CP_I0Y, CP_DIVX - CP_IX,
+                          CP_IROWH * 8, render(HDD_PAGE, tab))
             print("  %-10s list    %s (a driver's page, row %d)"
                   % (HDD_PAGE, at, nst))
             if at is None:

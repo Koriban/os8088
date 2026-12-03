@@ -464,6 +464,11 @@ cp_down:    db 0                ; which control is DRAWN pressed (0 = none).
 ; --- item table: one 6-byte record per panel item (SPEC.md 31.1) ------------
 ; The TABLE is in CTRL.DRV's image, below (SPEC.md 31.1, 2.8.6): every reader
 ; of it is a module body, so it is read [cs:] and stages its name.
+; The PAINT and CLICK procs are reached through cp_item_paint/cp_item_click
+; and nothing else, and those two bank every register (kentm_bp) round the
+; call - so a page proc banks NOTHING of its own and may leave any register
+; changed (driver size pass 2: it was a second bank per page, ~120 cycles and
+; 2 to 5 bytes each). The CONTROLS painters are cp_ctlgroup's and keep theirs.
 CP_I_NAME   equ 0               ; -> list name, ASCIIZ, IN THE IMAGE
 CP_I_PAINT  equ 2               ; -> page paint proc (in DI/BP = pane origin)
 CP_I_CLICK  equ 4               ; -> page click proc (in DI/BP, CX/DX = rel)
@@ -505,10 +510,18 @@ CP_ISND   equ 4                 ; ...and Sound, the tone tier's route (34.8)
 %ifdef OS88_THEME
 CP_ITHM   equ 5                 ; ...and Theme (SPEC.md 76.4)
 %endif
+%ifdef KERN_BIG
+%define WAL_PAGE                ; the wide face's page (SPEC.md 136.7, D8)
+CP_IWAL   equ 6                 ; ...and Wallpaper (SPEC.md 136.8.1): between
+CP_IDOCK  equ 7                 ; Theme and Dock, as the mockups have it, so
+CP_IFDD   equ 8                 ; Dock and Floppy are one later on this build
+%else
 %ifdef DOCK_OPT
 CP_IDOCK  equ 6                 ; ...and Dock (SPEC.md 31.13)
 %endif
-CP_IFDD   equ 7                 ; ...and Floppy (SPEC.md 31.14) - the
+CP_IFDD   equ 7
+%endif
+                                ; ...and Floppy (SPEC.md 31.14) - the
                                 ; table is in the image, so a host tool that
                                 ; wants the record reads this equate rather
                                 ; than the table (tests/fddpage.py)
@@ -528,7 +541,9 @@ CP_IKEY   equ CP_ITEMS - 1      ; Keyboard appends without renumbering peers
 ; CP_ITEMS reads this instead, and there is exactly one place that writes it:
 ; vid_probe_avail, which is also the only thing that could ever answer the
 ; question (SPEC.md 39.11.1). [vid_avail] is fixed for the life of the
-; machine, so this is written once at boot and read for ever after.
+; machine, so this is written once at boot and read for ever after - and on
+; kern_big drv_boot_x UNDOES the hide once, later in the same boot, on an
+; identified PC1, whose one adapter still has a setting (SPEC.md 31.10.5).
 ;
 ; Initialised .text data, like cp_sel and cp_tsel - and the initialiser is the
 ; SAFE answer: a build whose probe never ran shows the page rather than losing
@@ -544,7 +559,7 @@ cp_nst:   db CP_ITEMS
 ; could only ever say HOW MANY rows are shown, which is enough to draw a
 ; shorter list and not enough to say WHICH row a drawn one is; that gap is
 ; exactly what forced the hidden row to be last. Written once, beside
-; [cp_nst], by the same single writer.
+; [cp_nst], by the same single writer (and the same PC1 exception).
 cp_hide:  db 0
 
 ; THE PANE HAS ROOM FOR NINE ROWS: row i's bar runs
@@ -706,6 +721,10 @@ CPV_MSTEP equ 74                ; ...and its radio pitch, so the hit test is
 CPV_CAPY  equ 122               ; caption row, LAST as it is on every page -
                                 ; which is why the label went above it rather
                                 ; than below (the caption was 96, then 112)
+CPV_P1Y   equ CPV_CAPY - CP_PLDY ; PC1 radios replace the caption (31.10.5)
+CPV_P1X0  equ CP_PGX
+CPV_P1X1  equ 90
+CPV_P1HIT equ CPV_P1X1 - 4
 %if CPV_CAPY + 8 > CP_CH
 %error "ctrl: the Display page's caption runs past the pane (SPEC.md 31.1.4)"
 %endif
@@ -734,6 +753,12 @@ CPV_BB2   equ CPV_BTNY + CPV_BTNH + 3
 ; label is not a control and its x carries no radio.
 CPV_MB1   equ CPV_MLY + 8
 CPV_MB2   equ CPV_MY + CP_GW + 3
+%if CPV_P1Y + CP_GW > CP_CH || CPV_P1Y - 2 < CPV_MY + CP_GW
+%error "ctrl: the PC1 row must fit below the desktop-extension controls"
+%endif
+%if CPV_P1Y - 2 > CPV_MB2 || CPV_P1Y + CP_GW - 1 <= CPV_MB2
+%error "ctrl: cp_vid_click hands the PC1 band's top to the desktop row's band"
+%endif
 %if CPV_MB1 <= CPV_BB2
 %error "ctrl: the Display page's desktop band overlaps the button's"
 %endif
@@ -899,8 +924,10 @@ cp_tfull: db 0
 ; the byte safe to keep across a switch.
 cp_vsel:  db 0xFF
 %ifdef KERN_BIG
-; The page the resident tick gate passes (cp_tick_due_x): Date/Time's, and the
-; wide Display page's while its Test... counts down (SPEC.md 135.9.4)
+; The page the resident tick gate passes (cp_tick_due_x): Date/Time's, the
+; wide Display page's while its Test... counts down (SPEC.md 135.9.4), and a
+; DRIVER's page record while that page publishes DSV_CPTICK (31.9.4) - which
+; ui_task's clock step also reads as "tick at 9 Hz, not 1" (cp_tickset)
 cp_tickp: db CP_ITIME
 %endif
 
@@ -1069,7 +1096,8 @@ section .modu                   ; ...and the PANEL from here on: the stubs below
 modc_e_flush:                           ; a stub still, because shutdown calls
 %ifdef KERN_BIG                         ; the body NEAR as well. The wide face
             call cp_wclose              ; goes with the panel (SPEC.md 135.2) -
-%endif                                  ; FIRST, so a Test... running reverts
+            mov byte [cp_tickp], CP_ITIME ; (and no driver page ticks, 31.9.4)
+%endif                                 ; FIRST, so a Test... running reverts
             call cp_flush_close_x       ; before SYSTEM.CFG is written (135.9.3)
             retf
 ;
@@ -1102,6 +1130,18 @@ kretf_bp:         pop bp
 ; cp_wdset, because nobody answered this page (osapi_drv_use_x's header).
 ; -----------------------------------------------------------------------------
 modc_e_drvup:
+%ifdef OS88_WALL
+    cmp al, DRVC_WALL           ; THE WALLPAPER DOOR (SPEC.md 136.12.4): not a
+    jne .cls                    ; class - no row answers it - but CPG_WALL's
+    call cp_unpromise           ; (an open panel is COVERED by the caller's
+                                ; window, and its page is about to change
+                                ; under it: no raise cache, SPEC.md 31.12)
+    mov al, WLG_MEM             ; MEM, ES:SI = the caller's .WAL, CX bytes
+    call cp_wall_gate           ; CF, AL = WLR_*
+    mov ah, 0                   ; AX = the reason (`mov` keeps CF)
+    retf
+.cls:
+%endif
     push bx
     push dx
     mov dl, al                  ; DL = the class, DH = the row
@@ -1213,24 +1253,19 @@ modc_e_dlg:
 ;      BP is put back here
 ; -----------------------------------------------------------------------------
 cp_wfwd:
+    push bp
+    mov bp, sp                  ; [bp+2] = the address of the code byte
     cmp byte [cs:cp_wide], 0
     jne .wide
-    push bp
-    mov bp, sp
     inc word [bp+2]             ; past the code byte: the compact body
     pop bp
     ret
 .wide:
-    push bp
-    push si
-    mov bp, sp
-    mov si, [bp+4]              ; SI -> the code byte
-    mov si, [cs:si]
-    and si, 0x00FF
-    mov bp, si                  ; BP = the event (CWV_*)
-    pop si
-    call far [CPWFP]
-    pop bp
+    mov bp, [bp+2]              ; BP -> the code byte...
+    mov bp, [cs:bp]             ; ...and the byte after it
+    and bp, 0x00FF              ; BP = the event (CWV_*). No register is
+    call far [CPWFP]            ; borrowed for it (driver size pass 2: -6,
+    pop bp                      ; the compact path the same instructions)
     inc sp                      ; the near frame CPWF pushed (inc keeps CF)
     inc sp
     retf
@@ -1280,13 +1315,12 @@ cp_wlist:
 ; -----------------------------------------------------------------------------
 modc_e_gate:
     cmp ah, CPG_N
-    jae .bad
+    cmc                         ; CF = 1: past CPG_N, refused...
+    jc .r                       ; ...through the near ops' own `retf`
     cmp ah, CPG_NFAR
     jb cpg_jmp                  ; a far body: it owns the far return
     call cpg_jmp                ; a near op: it returns here
-    retf
-.bad:
-    stc
+.r:
     retf
 cpg_jmp:
     ; STKBALANCE-OK: the `ret` below IS the dispatch - it pops the target this writes into the slot it pushed
@@ -1324,18 +1358,117 @@ cpg_tab:
     dw cp_thm_saver             ; CPG_SAVER    nothing
     dw cp_wdset                 ; CPG_WDSET    nothing
     dw cp_repost                ; CPG_REPOST   nothing
-    dw cpg_none, cpg_none, cpg_none ; 22-24: reserved for S7, unused - refused
+    dw cpg_line                 ; CPG_LINE     -> AX:SI the page's line, CF = 1 none
+    dw cpg_none, cpg_none       ; 23-24: reserved for S7, unused - refused
     dw cpg_vidarr               ; CPG_VIDARR   AL = 0/1/2 (SPEC.md 135.9.5)
     dw cpg_glyph                ; CPG_GLYPH    CX/DX screen, AL, BL = greyed
     dw cpg_none, cpg_none       ; 27-28: reserved for S8, unused - refused
     dw cp_thm_pre               ; CPG_THMPRE   nothing
+    dw cp_wall_gate             ; CPG_WALL     AL = 0/1/2, SI (SPEC.md 136.4.1)
 %if ($ - cpg_tab) / 2 != CPG_N
   %error "ctrl: cpg_tab and the CPG_* opcodes (cpwlay.inc) disagree"
 %endif
 
-;cpg_none: an opcode this build has no body for
-cpg_none:
+;cpg_none: an opcode this build has no body for - CF = 1, which is
+; cp_ctl's own `stc / ret` (driver size pass 2: -2)
+cpg_none    equ cp_ctl.no
+
+; -----------------------------------------------------------------------------
+; cp_wall_gate - CPG_WALL (SPEC.md 136.4.1): the wallpaper, for both faces
+; in:  AL = 0 query, 1 choose (SI = a NUL path in the kernel segment), 2 none,
+;      3 HERE (SI = a bare name in the current folder), 4 MEM (ES:SI, CX =
+;      a .WAL in memory), 5 BROWSE (SPEC.md 136.12.2)
+; out: CF = 0, AL = 0/1 (query: SI = the name, staged); CF = 1, AL = WLR_*
+;
+; The gate owns what WALL.DRV cannot: the module's need/drop bracket - held
+; exactly while a wallpaper is shown, so a refused CHOOSE with none shown
+; drops it again - and the 'WP' byte, owed at the close (SPEC.md 31.8).
+; QUERY loads nothing: unloaded, the slot is mod_gone (CF = 1) and AL is
+; still the 0 it came in as.
+; -----------------------------------------------------------------------------
+cp_wall_gate:
+    cmp al, WLG_BROWSE
+    ja .op
+    je .browse
+    cmp al, WLV_NONE
+    je .none
+    or al, al                   ; (CF = 0: a verb)
+    jz .verb                    ; QUERY: the module's answer, or mod_gone's
+    cmp al, WLG_HERE
+    jb .need                    ; CHOOSE: the gate's number is the verb's
+    inc ax                      ; HERE 3, MEM 4 -> WLV_HERE 4, WLV_MEM 5
+.need:
+    push ax
+    mov al, MOD_WALL
+    CPXC mod_need               ; CHOOSE: the module first
+    pop ax
+    jc .nomod
+    clc
+    call far [WLFP]             ; CF = 0: a verb, AL = WLV_CHOOSE/HERE/MEM
+    jc .fail
+    mov byte [drv_cfg+CFG_WP], 1
+    jmp cp_repost               ; ...remembered on close and every window
+                                ; repainted (CF = 0 kept: `mov`, `inc`)
+.fail:
+    or ah, ah                   ; AH = 0: nothing is shown (a fresh load, or
+    jnz .keep                   ; none before) - so the module goes again
+    push ax
+    mov al, MOD_WALL
+    CPXC mod_drop
+    pop ax
+.keep:
     stc
+    ret
+.none:
+    mov byte [drv_cfg+CFG_WP], 0
+    call cp_wdset               ; None is a choice: remembered, shown or not
+    clc
+    call far [WLFP]             ; AL = WLV_NONE: unhooked (mod_gone: CF = 1,
+    jc .zero                    ; nothing was loaded)
+    push ax
+    mov al, MOD_WALL
+    CPXC mod_drop
+    pop ax
+    call cp_repost
+.zero:
+    xor al, al
+    ret
+.nomod:
+    mov al, WLR_MOD
+    ret
+.op:
+    mov al, WLR_OP
+    stc
+    ret
+.verb:
+    call far [WLFP]
+    clc
+    ret
+; BROWSE (SPEC.md 136.12.1): the Standard File dialog over the panel, its
+; completion the panel's own drag edge - cpf_cp_ondrag, resident already -
+; which modc_e_ondrag's head turns into cp_brw_done while the dialog's own
+; [fdlg_rqcb] names it (no flag of ours: kern_mega's CTRL.DRV had no room)
+.browse:
+    push bx
+    push si
+    push di
+    CPXC cp_live                ; DI = the panel's record (AL spent)
+    jc .bno
+    mov bx, [di+I_WIN]
+    xor si, si                  ; no default: SPEC.md 38.10's remembered name
+    mov di, cpf_cp_ondrag       ; a COLD offset: a kernel window's callback
+    xor ax, ax                  ; AL = 0: Open
+    CPXC fdlg_open_x            ; ...[fdlg_rqcb] = cpf_cp_ondrag: ARMED
+    jc .bno
+    xor ax, ax                  ; CF = 0, AL = 0
+    jmp short .bout
+.bno:
+    mov al, WLR_OP
+    stc
+.bout:
+    pop di
+    pop si
+    pop bx
     ret
 
 cpg_hkey:
@@ -1370,8 +1503,9 @@ cpg_glyph:
 ; between here and the window being shown can arm anything), then SPEC.md
 ; 135.2's predicate - a VGA or VESA primary whose WORK AREA (the band wm_fit
 ; places windows in) holds the 616x408 face - then
-; MOD_CPW, then CPWIDE.DRV's own open: CPWIDE.DAT read and the window's size
-; written into cp_tpl.
+; MOD_CPW, then CPWIDE.DRV's own open: the window's size written into cp_tpl
+; (its icons and catalog are its own image's bytes, so once mod_need has the
+; image the open cannot refuse - SPEC.md 135.2).
 ; -----------------------------------------------------------------------------
 cpg_open:
     push ax
@@ -1382,16 +1516,15 @@ cpg_open:
     xor ax, ax                  ; refused it)
     mov [cp_down], al
     call COLD_SEG:os88ui_arm_f
-    mov al, [vid_kind]
-    cmp al, VID_VGA
-    je .kind
-%ifdef VID_EXT
-    cmp al, VID_VESA
-    jne .out
+%ifdef VID_EXT                  ; VID_VGA or VID_VESA: the kinds 0 and 4,
+  %if VID_VGA != 0 || VID_VESA != 4 ; the two bytes with no bit but bit 2 -
+    %error "cpg_open: VGA and VESA must be the kinds 0 and 4"
+  %endif
+    test byte [vid_kind], ~4 & 0FFh ; so one test (driver size pass 2: -4)
 %else
-    jmp short .out              ; (kern_mega: no VESA renderer)
+    cmp byte [vid_kind], VID_VGA
 %endif
-.kind:
+    jnz .out
     mov ax, [vid_band_xe]       ; THE WORK AREA, not the screen (SPEC.md 135.2
     sub ax, [vid_band_x0]       ; step 4): the band wm_fit clamps every window
     cmp ax, CPW_W1 + CPW_FITX   ; to, less a side Dock's columns - so a Dock on
@@ -1410,14 +1543,10 @@ cpg_open:
 .have:
     push bp
     mov bp, CWV_OPEN
-    call far [CPWFP]            ; CF = 1: no CPWIDE.DAT, or no room for it
-    pop bp
-    jnc .wide
-    mov al, MOD_CPW
-    CPXC mod_drop
-    jmp short .out
-.wide:
-    CSDO mov byte [CSEG cp_wide], 1
+    call far [CPWFP]            ; the size into cp_tpl; it answers CF = 0
+    pop bp                      ; always (CPWIDE.DAT is the image's own bytes
+    CSDO mov byte [CSEG cp_wide], 1 ; since driver size pass 2: no read, no
+                                ; claim, so no refusal past mod_need's)
 .out:
     mov al, KIND_CTRL           ; ...and the launch, cp_open_x's own lines
     KDOOR app_launch            ; until the face moved here: CF = 1 is the
@@ -1436,7 +1565,8 @@ cpg_hpaint:
     call kentm_bp
     call cp_origin
     call cp_page
-    jmp kretm_bp
+    call cp_dwide               ; CF = 1: a wide page, which laid its own
+    jmp kretm_bp                ; ground - the wide face lays none (135.3.1)
 
 ; --- the Drivers page's ops (SPEC.md 135.4, 135.8): AL = a drv_tab row ------
 cpg_drvon:                      ; load it, if it is down
@@ -1487,8 +1617,8 @@ cpg_drvstat:                    ; SI = what it is doing now, staged
     ret
 cpg_drvmem:                     ; AX = its drv_memk word (DRVM_PLUS in bit 15)
     push bx
-    mov bl, al
-    xor bh, bh
+    cbw                         ; (a row is under DRV_MAX: AH = 0)
+    xchg ax, bx
     shl bx, 1
     mov ax, [cs:drv_memk + bx]
     pop bx
@@ -1534,6 +1664,15 @@ modc_e_onkey:
 %endif
 cp_onkey_x:                     ; (CPG_HKEY enters here, past the forward)
     call kentm_bp                ; KENT: push ax..bp
+%ifdef KERN_BIG                 ; the origin FIRST: a driver's key carries the
+    push ax                     ; pane's DI/DX as well (SPEC.md 31.9.4)
+    mov bx, si
+    call cp_origin
+    add di, CP_RX
+    pop ax
+    cmp byte [cp_sel], CP_IKEY
+    jne .driver
+%else
     cmp byte [cp_sel], CP_IKEY
     jne .driver
     push ax                     ; cp_origin spends AX: preserve the typed word
@@ -1541,8 +1680,11 @@ cp_onkey_x:                     ; (CPG_HKEY enters here, past the forward)
     call cp_origin
     add di, CP_RX
     pop ax
+%endif
     call cp_key_key
+%ifdef KERN_BIG                 ; (kern_small: .driver IS .out - pass 21, -2)
     jmp short .out
+%endif
 .driver:
 %ifdef KERN_BIG
     xchg dx, ax                 ; DX = the KEY: cp_drv_ev hands DX to the page
@@ -1698,6 +1840,9 @@ cp_paint_x:
 ; -----------------------------------------------------------------------------
 modc_e_onclick:                 ; CPE_ONCLICK, entered FAR (see kretf_bp)
 %ifdef KERN_BIG
+    and word [fdlg_rqcb], 0     ; a press ends a Browse wait a CANCEL left
+                                ; armed, on either face: no chooser is up, or
+                                ; fdlg_grab would have swallowed it (136.12.1)
     CPWF CWV_CLICK              ; ...and every edge after it: CPWIDE.DRV
 %endif                          ; hands a hosted page's back (CPG_HCLICK..)
 cp_onclick_x:
@@ -1840,6 +1985,12 @@ cp_onup_x:
 ; affordable at all.
 ; -----------------------------------------------------------------------------
 modc_e_ondrag:                  ; CPE_ONDRAG, entered FAR (see kretf_bp)
+    cmp word [fdlg_rqcb], cpf_cp_ondrag ; ...AND THE BROWSE DIALOG'S
+    jne .drag                   ; COMPLETION (SPEC.md 136.12.1): fdlg_reap
+    cmp di, fdlg_name           ; calls the drag edge we handed it, DI = its
+    jne .drag                   ; answer - ahead of the wide face's forward,
+    jmp cp_brw_done             ; so both faces' Browse land here
+.drag:
     CPWF CWV_DRAG
 cp_ondrag_x:
     call kentm_bp                ; KENT: push ax..bp
@@ -1902,11 +2053,38 @@ cp_origin:
     je .c                       ; 135.3): on the wide one the "content" every
     add di, CPW_HX              ; compact page and edge computes from is the
     add bp, CPW_HY              ; HOSTED origin, so `add di, CP_RX` lands on
-.c:                             ; the hosted pane and the probe, the arm, the
-%endif                          ; tick and the key all follow it unchanged
+    call cp_dwide               ; the hosted pane and the probe, the arm, the
+    jnc .c                      ; tick and the key all follow it unchanged -
+    sub di, CPW_HX + CP_RX - CPW_PX ; and on a WIDE driver page (135.3.1) it
+.c:                             ; lands on the page area's own left edge,
+%endif                          ; CPW_PX, so every edge follows THAT instead
     ret
 
 %ifdef KERN_BIG
+; -----------------------------------------------------------------------------
+; cp_setdown - MOVE the pressed state to control AL (0 = none)
+; in:  AL = a control id; DI/BP = pane origin; gfx lock held
+; out: nothing (all registers preserved)
+;
+; The ONE writer of [cp_down], and it draws NOTHING when the state has not
+; changed - which is what keeps the tracking edge from repainting the
+; controls per mouse packet, a pointer moving INSIDE the control it pressed
+; being the common case.
+;
+; It hands cp_ctlpaint BOTH ids - the one going up as well as the one coming
+; down - because a page that draws per control needs to know which two moved,
+; and only this routine still knows the outgoing one.
+; -----------------------------------------------------------------------------
+cp_setdown:
+    push ax
+    cmp al, [cp_down]
+    je .out                     ; (the tail below: pop ax / ret)
+    push bx
+    mov ah, al                  ; AH = the control coming UP, and AL the one
+    xchg ah, [cp_down]          ; going down, written
+                                ; ...and INTO cp_ctlpaint, which pops BX and
+                                ; AX and returns
+
 ; -----------------------------------------------------------------------------
 ; cp_ctlpaint - redraw the CONTROLS the down state just moved between
 ; in:  AL = the control now down, AH = the one that was (0 = none, either way)
@@ -1937,9 +2115,11 @@ cp_origin:
 ; control that is not one of them. The pages whose ladders draw a whole set in
 ; one loop still do; the Drivers page names the two controls that moved.
 ; -----------------------------------------------------------------------------
-cp_ctlpaint:
-    push ax
-    push bx
+; (cp_setdown, above, is its one caller and RUNS IN, having pushed AX and
+; BX: cp_ctlpaint is cp_setdown's back half - its local `.paint` - since
+; driver size pass 2: a call, a return and a push pair fewer on every press
+; edge, -10)
+.paint:                         ; cp_ctlpaint
     mov bx, ax                  ; BL = coming down, BH = going up - banked
                                 ; because AL is about to be the page
     mov [cp_only], bh           ; --- the one coming UP, and nothing else
@@ -1956,6 +2136,7 @@ cp_ctlpaint:
                                 ; other caller of these painters wants - and
                                 ; [cp_skip] with it, the next byte
     pop bx
+.out:                           ; (the no-change exit, AX pushed)
     pop ax
     ret
 
@@ -2006,8 +2187,11 @@ cp_vid_ctls:
     call cp_vid_btn             ; Activate...
 %ifdef KERN_BIG
     call cp_vid_fc              ; ...Force Color's glyph (SPEC.md 31.10.4)...
+    call cp_vid_mode            ; ...and the three arrangement radios
+    jmp cp_pc1_glyphs
+%else
+    jmp cp_vid_mode
 %endif
-    jmp cp_vid_mode             ; ...and the three arrangement radios
 %ifdef OS88_THEME
 cp_thm_ctls:
     call cp_thm_radios          ; the whole group: a radio glyph is one
@@ -2015,30 +2199,7 @@ cp_thm_ctls:
     jmp cp_thm_cust_btn
 %endif
 
-; -----------------------------------------------------------------------------
-; cp_setdown - MOVE the pressed state to control AL (0 = none)
-; in:  AL = a control id; DI/BP = pane origin; gfx lock held
-; out: nothing (all registers preserved)
-;
-; The ONE writer of [cp_down], and it draws NOTHING when the state has not
-; changed - which is what keeps the tracking edge from repainting the
-; controls per mouse packet, a pointer moving INSIDE the control it pressed
-; being the common case.
-;
-; It hands cp_ctlpaint BOTH ids - the one going up as well as the one coming
-; down - because a page that draws per control needs to know which two moved,
-; and only this routine still knows the outgoing one.
-; -----------------------------------------------------------------------------
-cp_setdown:
-    push ax
-    cmp al, [cp_down]
-    je .out
-    mov ah, [cp_down]           ; AH = the control coming UP...
-    mov [cp_down], al           ; ...and AL the one going down
-    call cp_ctlpaint
-.out:
-    pop ax
-    ret
+
 
 ; -----------------------------------------------------------------------------
 ; cp_pgprobe - run the current page's ladder to IDENTIFY (SPEC.md 13.8.3)
@@ -2154,10 +2315,10 @@ cp_entry:
 ; inside the table rather than a contract anybody reads.
 ; -----------------------------------------------------------------------------
 cp_v2r:
-    push bx
-    push cx
     cmp al, [cp_nst]
     jae .drv                    ; past every shown static: a driver's page
+    push bx                     ; (which needs neither register: driver size
+    push cx                     ; pass 2, -2 and two push pairs off its rows)
     mov ch, al                  ; CH = the ordinal wanted
     xor bx, bx                  ; BL = the record, BH = ordinals counted
 .scan:
@@ -2182,8 +2343,6 @@ cp_v2r:
 .drv:
     sub al, [cp_nst]            ; the driver's own ordinal...
     add al, CP_ITEMS            ; ...is a record past the end of the table
-    pop cx
-    pop bx
     ret
 
 ; -----------------------------------------------------------------------------
@@ -2263,15 +2422,11 @@ cp_r2v:
     je .hit
     inc ch
     jmp short .scan
-.hit:
+.miss:                          ; (jae: CF = 0)
+    mov ch, bh                  ; hidden: no ordinal names it, AL = the record
+    cmc                         ; CF = 1
+.hit:                           ; (je: CF = 0) - one tail, driver size pass 2
     mov al, ch
-    clc
-    pop cx
-    pop bx
-    ret
-.miss:
-    mov al, bh                  ; hidden: no ordinal names it
-    stc
     pop cx
     pop bx
     ret
@@ -2304,6 +2459,58 @@ cp_item_name:
     ret
 
 %ifdef OS88_DRIVERS
+; -----------------------------------------------------------------------------
+; cpg_line - CPG_LINE: the selected WIDE driver page's own header line
+; out: CF = 0, AX:SI = the NUL string after its page name, in the driver's
+;      segment; CF = 1 none. Every other register kept (SPEC.md 31.9.4)
+; -----------------------------------------------------------------------------
+cpg_line:
+    call cp_dwide               ; CF = 1: wide face, a driver page with the bit
+    jnc .none
+    push bx
+    push cx
+    push di
+    push es
+    mov al, [cp_sel]
+    call cp_drv_item
+    jc .no
+    call cp_clssvc              ; ES:DI = the published table
+    jc .no
+    mov si, [es:di+DSV_CPNAME]
+    or si, si
+    jz .no
+    cbw                         ; AL = the class, 1..DRVC_MAX
+    xchg di, ax
+    shl di, 1
+    shl di, 1
+    mov es, [di + drv_fseg - 4] ; the driver's own segment
+    mov ax, es
+    or ax, ax
+    jz .no
+    mov cx, DRV_CPNSZ + 1       ; skip the name: bounded, it is the driver's
+.n:
+    mov al, [es:si]
+    inc si
+    or al, al
+    loopnz .n
+    jnz .no                     ; no NUL inside the bound: no line
+    cmp byte [es:si], 1         ; empty: CF = 1 (a 0 byte)
+    jc .no
+    mov ax, es                  ; AX = the segment again: the walk spent AL
+    clc
+    jmp short .out
+.no:
+    stc
+.out:
+    pop es
+    pop di
+    pop cx
+    pop bx
+    ret
+.none:
+    stc
+    ret
+
 ; -----------------------------------------------------------------------------
 ; cp_drv_name - a driver class's page name, staged (SPEC.md 31.9)
 ; in:  AL = class
@@ -2371,6 +2578,9 @@ cp_drv_name:
 ; -----------------------------------------------------------------------------
 cp_item_paint:
     call kentm_bp                ; KENT: push ax..bp
+%ifdef KERN_BIG
+    call cp_tickset             ; the gate ticks a driver page that asks (31.9.4)
+%endif
     mov ax, DSV_CPPAINT
     call cp_drv_ev
     jnc .done                   ; a driver's page (or one that just went)
@@ -2382,15 +2592,12 @@ cp_item_paint:
     ; THE HEADING IS THE LIST NAME (SPEC.md 31.9), so it is drawn HERE, once,
     ; for every static page, rather than by eight page bodies each naming its
     ; own string. A page is entered with the heading drawn and the pen black.
-%ifdef KERN_BIG
+    call cp_black               ; (the pen first, for both faces: driver size
+%ifdef KERN_BIG                 ; pass 2, -5)
     cmp byte [cs:cp_wide], 0    ; ...and HOSTED it has none: the wide face's
-    je .head                    ; header strip names the page (SPEC.md 135.3)
-    call cp_black
-    jmp short .headed
-.head:
+    jne .headed                 ; header strip names the page (SPEC.md 135.3)
 %endif
     CPSTAGEX cp_items + CP_I_NAME
-    call cp_black
     mov cx, CP_PMX
     mov dx, CP_PHY
     call cp_runp
@@ -2445,6 +2652,9 @@ cp_drv_ev:
     jc .no                      ; a static page, or a driver that went away
     mov bx, dx                  ; BX = the pane-relative y...
     mov dx, bp                  ; ...DX the pane top, CX already the x
+%ifdef KERN_BIG
+    call cp_drv_sz              ; ...or, for a paint or a tick, CX/BX = the
+%endif                          ; pane's SIZE (SPEC.md 31.9.4)
     push es
     push si
     mov si, di                  ; SI = pane left, banked past drv_cls_svc
@@ -2463,12 +2673,159 @@ cp_drv_ev:
     mov di, si
     or bp, bp
     jz .yes
-    call cp_drvcall
+%ifdef KERN_BIG
+    call cp_drv_win             ; SI = the panel's window, on every call (31.9.4)
+%endif
+%ifdef OS88_DRIVERS             ; (cp_drvcall's door, written at its one call -
+    CPXC drv_cp_call_x          ; driver size pass 2, -4)
+%else                           ; (kern_small: driver.inc's refusing stub)
+    call COLD_SEG:drvf_drv_cp_call
+%endif
 .yes:
     clc
 .no:
 .out:
     jmp kretm_bp
+
+%ifdef KERN_BIG
+; -----------------------------------------------------------------------------
+; cp_drv_win - SI = the Control Panel's window (0: no panel); every other
+;              register kept, AL (the dispatcher's CLASS) above all
+; cp_drv_sz  - a driver page call's SIZE (SPEC.md 31.9.4)
+;   in:  SI = the DSV_* cell. out: for DSV_CPPAINT and DSV_CPTICK, CX = the
+;        pane's width and BX = its height - the compact pane, which is also
+;        the HOSTED one, or the wide face's whole page area for a wide page
+;        (cp_dwide); for any other cell nothing changed
+; -----------------------------------------------------------------------------
+cp_drv_win:
+    push ax
+    push di
+    xor si, si
+    CPXC cp_live                ; DI = the panel's record (spends AL)
+    jc .r
+    mov si, [di+I_WIN]
+.r:
+    pop di
+    pop ax
+    ret
+
+cp_drv_sz:
+    cmp si, DSV_CPPAINT
+    je .sz
+    cmp si, DSV_CPTICK
+    jne .r
+.sz:
+    mov cx, CP_CW - CP_RX       ; 222 x 132: the compact pane from DI, and the
+    mov bx, CP_CH               ; hosted one (cp_origin moves only its origin)
+    call cp_dwide
+    jnc .r
+    push si                     ; a wide page: to the content's right edge,
+    call cp_drv_win             ; and down to the status line's rule (135.3.1)
+    mov cx, [si+W_W]
+    sub cx, 2 + CPW_PX
+    mov bx, [si+W_H]
+    sub bx, TITLE_H + 1 + CPW_STH + 1 + CPW_BY
+    pop si
+.r:
+    ret
+
+; -----------------------------------------------------------------------------
+; cp_dhdr - a driver class's image HEADER (SPEC.md 51.1), read in place
+; in:  AL = a class (1..DRVC_MAX). out: CF = 0 and ES:BX = the header;
+;      CF = 1 no driver. Keeps every other register
+;
+; Through the class's dispatch pointer, which names PKG_DISP in the image -
+; DRV_HMA_ORG + PKG_DISP for a driver in the HMA - so the header is that
+; pointer less PKG_DISP whichever it is (hiber.inc's OS88_DRV_WAKES read)
+; -----------------------------------------------------------------------------
+cp_dhdr:
+    push ax
+    cbw                         ; AL = the class, 1..DRVC_MAX
+    xchg bx, ax
+    shl bx, 1
+    shl bx, 1
+    les bx, [bx + drv_fptr - 4]
+    sub bx, PKG_DISP
+    mov ax, es
+    cmp ax, 1                   ; CF = 1 iff the segment is 0: none
+    pop ax
+    ret
+
+; -----------------------------------------------------------------------------
+; cp_dwide - CF = 1: the wide face is up and the SELECTED page is a driver's
+;            whose header says OS88_DRV_CPWIDE (SPEC.md 31.9.4, 135.3.1).
+;            Keeps every register
+; cp_dtick - CF = 0: record AL is a driver's page that publishes DSV_CPTICK -
+;            a cell past DSV_FLOOR, so read only after the header's +15
+;            length says the table holds it (51.2). DRVC_SOUND's table is
+;            the kernel's DSV_SIZE copy, so its page (it has none) cannot
+;            tick. Keeps every register
+; -----------------------------------------------------------------------------
+cp_dwide:
+    push ax
+    push bx
+    push es
+    cmp byte [cs:cp_wide], 0
+    je .no
+    mov al, [cp_sel]
+    call cp_drv_item            ; AL = the class; CF = 1 a static page
+    jc .no
+    call cp_dhdr
+    jc .no
+    test byte [es:bx + DRV_H_WAKES], DRV_CPW_BIT
+    jz .no
+    stc
+    jmp short .r
+.no:
+    clc
+.r:
+    pop es
+    pop bx
+    pop ax
+    ret
+
+cp_dtick:
+    push ax
+    push bx
+    push di
+    push es
+    call cp_drv_item            ; AL = the class; CF = 1 a static page
+    jc .r
+    cmp al, DRVC_SOUND + 1      ; CF = 1: the sound class
+    jc .r
+    call cp_dhdr
+    jc .r
+    mov ah, [es:bx + DRV_H_DSV]
+    and ah, 0x3F
+    cmp ah, DSV_CPTICK + 2      ; CF = 1: a table that ends before the cell
+    jc .r
+    call cp_clssvc              ; ES:DI = the table, in place
+    jc .r
+    cmp word [es:di + DSV_CPTICK], 1   ; CF = 1 iff 0: not published
+.r:
+    pop es
+    pop di
+    pop bx
+    pop ax
+    ret
+
+; cp_tickset - [cp_tickp] follows the page being painted (SPEC.md 31.9.4): a
+; driver page with a tick names its record, and any other page gives the gate
+; back to Date/Time - unless a Display Test holds it (135.9.4). Keeps all
+cp_tickset:
+    push ax
+    mov al, [cp_sel]
+    call cp_dtick
+    jnc .set
+    mov al, CP_ITIME
+    cmp byte [cp_tickp], CP_IVID
+    je .r
+.set:
+    mov [cp_tickp], al
+.r:
+    pop ax
+    ret
+%endif
 
 ; (cp_drv_gone_x was here. It is RESIDENT now, above the .modc switch, because
 ; drv_shutdown calls it after cp_flush_close has dropped this image - SPEC.md
@@ -2497,19 +2854,18 @@ cp_drv_ev:
 ; -----------------------------------------------------------------------------
 cp_ctl:
     cmp byte [cp_probe], 0
-    je .act
+    je .act                     ; (CF = 0: a compare with 0 never borrows)
     or al, al
     jz .sel                     ; not an armable control: nothing to report
     mov [cp_ctlid], al
-.no:
-    stc
+.no:                            ; (also the gate's cpg_none: keep it the two
+    stc                         ; instructions it is)
+.act:
     ret
 .sel:
     cmp byte [cp_probe], 2      ; ...and it still selects on the press
     jne .no
-.act:
-    clc
-    ret
+    ret                         ; (equal: CF = 0)
 
 ; cp_ctli - cp_ctl for control AL + 1, AL kept: a row whose value is 0-based
 ; and whose id is 1-based (`dec` writes no CF, so cp_ctl's answer stands)
@@ -2517,21 +2873,6 @@ cp_ctli:
     inc al
     call cp_ctl
     dec al
-    ret
-
-; -----------------------------------------------------------------------------
-; cp_isdown - is control AL the one drawn pressed? (SPEC.md 13.8/13.8.3)
-; in:  AL = a control id
-; out: ZF = 1 if it is; every register preserved
-;
-; The painters' half: every glyph and button site asks, so what is on the
-; glass follows [cp_down] on a full page paint as well as on an edge.
-;
-; The id space is PER PAGE, so this needs no page number beside it - the same
-; reason cp_ctl does not.
-; -----------------------------------------------------------------------------
-cp_isdown:
-    cmp al, [cp_down]
     ret
 
 ; -----------------------------------------------------------------------------
@@ -2547,27 +2888,28 @@ cp_isdown:
 ; reason its own header gives: AL is the argument, so it cannot also be the
 ; question. BH is free at all six glyph sites; AL is free at all three button
 ; ones.
+;
+; "Is it the one drawn pressed?" is one compare against [cp_down], written at
+; each entry - the painters' half, so what is on the glass follows [cp_down]
+; on a full page paint as well as on an edge. The id space is PER PAGE, so it
+; needs no page number beside it, the same reason cp_ctl does not. It was
+; cp_isdown, a routine of its own these two alone called (driver size pass 2:
+; -11, and a call, a return and a push pair off every control a page draws).
+; cp_dngly joins cp_skipset past its `push ax`, its own standing in for it.
 ; -----------------------------------------------------------------------------
-cp_dnbtn:
-    call cp_isdown
-    jne .up
-    or di, OS88UI_DOWN
-.up:
-    jmp cp_skipset              ; ...and AL is still the id (SPEC.md 31.1.3)
-
 cp_dngly:
-    push ax
-    mov al, bh
-    call cp_isdown
-    pop ax
+    cmp bh, [cp_down]
     jne .up
     or al, OS88UI_GDOWN
 .up:
-    push ax
+    push ax                     ; cp_skipset's own push, made here...
     mov al, bh
-    call cp_skipset
-    pop ax
-    ret
+    jmp short cp_skipset.id     ; ...so it joins past it, and pops it
+
+cp_dnbtn:
+    cmp al, [cp_down]
+    jne cp_skipset              ; ...and AL is still the id (SPEC.md 31.1.3)
+    or di, OS88UI_DOWN
 
 ; -----------------------------------------------------------------------------
 ; cp_skipset - arm the next control emit's skip, if [cp_only] names another
@@ -2581,14 +2923,15 @@ cp_dngly:
 ; -----------------------------------------------------------------------------
 cp_skipset:
     push ax
+.id:                            ; (cp_dngly joins here, AX pushed and AL the id)
     mov ah, [cp_only]
     or ah, ah
     jz .want                    ; 0 = every control, which is what a full page
     cmp ah, al                  ; paint and every setting change leave it at
 .want:                          ; ZF = 1: draw it. A `mov` writes no flag, so
     mov byte [cp_skip], 0       ; the store is the answer's for both, and a
-    je .out                     ; skip is the one byte more
-    inc byte [cp_skip]
+    je .out                     ; skip is the one byte more - so [cp_skip] is
+    inc byte [cp_skip]          ; only ever 0 or 1, which cp_gemit's `shr` reads
 .out:
     pop ax
     ret
@@ -2651,17 +2994,13 @@ cp_lvis:
 cp_lrow:
     push bx
     sub al, [cp_ltop]
-    jb .off
+    jb .off                     ; CF = 1: above the rows shown
     mov bl, al
     call cp_lvis
-    cmp bl, al
+    cmp bl, al                  ; CF = 1: on the screen...
     mov al, bl                  ; (a mov writes no flags)
-    jae .off
-    clc
-    pop bx
-    ret
-.off:
-    stc
+    cmc                         ; ...so CF = 1 at or past the rows shown
+.off:                           ; (driver size pass 2: one tail, -5)
     pop bx
     ret
 
@@ -3025,22 +3364,48 @@ cp_divider:
 ; wm_su_kb's ceiling, and it draws in CDGRAY (SPEC.md 47), so a two-colour
 ; claim would be a lie for nothing.
 ; -----------------------------------------------------------------------------
+;
+; cp_unpromise - WITHDRAW, whatever the page: the wallpaper door (SPEC.md
+; 136.12.4) changes the Wallpaper page's preview and live row from ANOTHER
+; program's callback, while that program's window covers the panel - the
+; second disqualifier of SPEC.md 31.12. The withdrawal drops the cache, so
+; cp_repost's repaint is W_PAINT's; the next cp_page promises again.
+; Same contract as cp_promise (every register and the flags preserved)
+%ifdef OS88_WALL
+cp_unpromise:
+    pushf
+    push ax
+    jmp short cp_promise.no
+%endif
 cp_promise:
     pushf
     push ax
+%ifdef OS88_WALL
+    mov ah, 1                           ; AH = the answer, 1 = promise
+    cmp byte [cp_sel], CP_ITIME
+    jne .find
+.no:
+    mov ah, 0                           ; the clock is on the pane: withdraw,
+.find:                                  ; and wm_flag drops the claim with it
+%endif
     push bx
     push di
     mov al, KIND_CTRL
     KDOOR inst_find_kind                ; CF = 1: no live panel, nothing to
     jc .out                             ; promise about - cp_page runs from
                                         ; the paint, and the record is what
-                                        ; carries the flag
+                                        ; carries the flag. AH survives it
     mov bx, [di+I_WIN]
-    mov ax, WFB_SAVEU * 256 + 1
+%ifdef OS88_WALL
+    mov al, ah
+    mov ah, WFB_SAVEU
+%else                                   ; (kern_small: no door, and the
+    mov ax, WFB_SAVEU * 256 + 1         ; image stays byte for byte)
     cmp byte [cp_sel], CP_ITIME
     jne .say
     xor al, al                          ; the clock is on the pane: withdraw,
 .say:                                   ; and wm_flag drops the claim with it
+%endif
     KDOOR wm_flag                       ; the CELL (OSAPI_WM_FLAG): the Control
                                         ; Panel answers SPEC.md 11.96.1's
                                         ; promise per PAGE, from its
@@ -3076,13 +3441,17 @@ cp_page:
     push si
     push di
 
+%ifdef KERN_BIG
+    call cp_dwide               ; a WIDE driver page lays its own ground over
+    jc .lay                     ; the whole page area (SPEC.md 135.3.1)
+%endif
                                 ; erase the pane, divider column excluded
     lea ax, [di+CP_DIVX + 1]
     mov bx, bp
     lea cx, [di+CP_CW - 1]
     lea dx, [bp+CP_CH - 1]
     call cp_wfill
-
+.lay:
     add di, CP_RX               ; DI = pane left, BP = pane top
     call cp_item_paint
 
@@ -3102,7 +3471,6 @@ cp_page:
 ; radio glyphs with the live mode's one filled (SPEC.md 31.1).
 ; -----------------------------------------------------------------------------
 cp_sched_paint:
-    call kentm_si
 
 
     call cp_lbl                 ; row 0 label
@@ -3114,9 +3482,8 @@ cp_sched_paint:
     call cp_lbl                 ; caption: the flip is immediate
     dw cp_s_cap, CP_PMX, CP_PCAPY
 
-    call cp_radios              ; both glyphs, filled per the live mode
+    jmp cp_radios              ; both glyphs, filled per the live mode
 
-    jmp kretm_si
 
 ; -----------------------------------------------------------------------------
 ; cp_run - one Control Panel label, OPAQUE (SPEC.md 31.11)
@@ -3182,10 +3549,9 @@ cp_gdraw:
 %endif
 cp_gemit:
 %ifdef KERN_BIG
-    cmp byte [cp_skip], 0
-    mov byte [cp_skip], 0       ; ...one-shot (a `mov` writes no flags)
-    jne .out
-%endif
+    shr byte [cp_skip], 1       ; ...one-shot: [cp_skip] is 0 or 1 (cp_skipset),
+    jc .out                     ; so this clears it and CF is the skip (driver
+%endif                          ; size pass 2: -6 a site, and faster)
     CPXN os88ui_glyph           ; IN THIS IMAGE (OS88UI_KGLYPH, fdlg.inc)
 %ifdef KERN_BIG
 .out:
@@ -3194,9 +3560,8 @@ cp_gemit:
 
 cp_bemit:
 %ifdef KERN_BIG
-    cmp byte [cp_skip], 0
-    mov byte [cp_skip], 0
-    jne .out
+    shr byte [cp_skip], 1       ; (cp_gemit's)
+    jc .out
 %endif
 %ifdef KERN_SMALL
     call os88ui_kbtn            ; this image's own (fdlg.inc, OS88UI_KBTNIMG)
@@ -3255,12 +3620,6 @@ cp_drvrow:  call COLD_SEG:drvf_drv_row  ; kern_small: driver.inc's refusing stub
 cp_clssvc:  call COLD_SEG:drvf_drv_cls_svc
             ret
 cp_pencf:   call KERNEL_SEG:cw_gfx_pen_cf
-            ret
-%ifdef OS88_DRIVERS
-cp_drvcall: CPXC drv_cp_call_x
-%else                           ; (kern_small: driver.inc's refusing stub)
-cp_drvcall: call COLD_SEG:drvf_drv_cp_call
-%endif
             ret
 
 ; cp_repost - a setting that changes the WORLD: remembered on close (SPEC.md
@@ -3323,7 +3682,6 @@ cp_run:
 ; ~137 ms of held gfx lock per window appearing, leaving or minimizing.
 ; -----------------------------------------------------------------------------
 cp_thm_paint:
-    call kentm_si
 
     call cp_lbl                 ; theme row 0
     dw cp_s_tbrt, CP_PLX, CPH_R0Y + CP_PLDY
@@ -3353,12 +3711,10 @@ cp_thm_paint:
 
 
 %ifdef KERN_BIG
-    call cp_thm_ctls            ; the radios and the Screen Saver button
+    jmp cp_thm_ctls             ; the radios and the Screen Saver button
 %else                           ; (SPEC.md 79.7)
-    call cp_thm_radios
+    jmp cp_thm_radios
 %endif
-
-    jmp kretm_si
 
 %ifdef KERN_BIG
 ; -----------------------------------------------------------------------------
@@ -3412,11 +3768,9 @@ cp_thm_cust_btn:
     mov bx, CPH_CZY + CPH_CZH - 1
     call cp_krect               ; BX = os88ui_krect
     CPSTAGE cp_s_tcust
-    mov di, OS88UI_FILL
     call cp_thm_colgrey         ; the FACT, not the radio above it: see below
-    jnc .enabled
-    or di, OS88UI_DIS
-.enabled:
+    mov di, OS88UI_FILL         ; (a `mov` keeps CF)...
+    adc di, 0                   ; ...| OS88UI_DIS (1) when greyed
     mov al, CPH_CCUST
     call cp_dnbtn               ; ...pressed if it is the one down (13.8.3)
     call cp_bemit
@@ -3613,8 +3967,6 @@ cp_thm_colgrey:
 ; between Dark and On" into one of them.
 ; -----------------------------------------------------------------------------
 cp_thm_click:
-    push ax
-
 %ifdef KERN_BIG
     cmp cx, CPH_BTX             ; --- the Screen Saver button, claimed only
     jl .groups                  ; INSIDE its rectangle: its rows are the Off
@@ -3632,8 +3984,9 @@ cp_thm_click:
                                 ; be cancellable by sliding off
     call cp_thm_saver           ; the overlay, its window, and the reason
                                 ; when there is none (below)
-.donej:                         ; ...and the five refusals above
-    jmp .done
+.donej:                         ; ...and the five refusals above. NO BANK:
+    ret                         ; cp_item_click's is the page's (driver size
+                                ; pass 2)
 
 ; --- Customize..., beside the Color row (SPEC.md 76.14) --------------------
 ; Tested here, BEFORE the band logic below that ignores X entirely, because
@@ -3655,8 +4008,7 @@ cp_thm_click:
     call cp_ctl                  ; ...and it FIRES ON THE RELEASE (13.8.3),
     jc .donej                    ; ssf_cfg's own reason: opening a window is
                                   ; not a safe prefix action
-    call cp_thm_cust             ; the overlay, its window, or why not
-    jmp short .donej
+    jmp cp_thm_cust              ; the overlay, its window, or why not
 .groups:
 %endif
     cmp dx, CPH_B0Y1
@@ -3698,12 +4050,11 @@ cp_thm_click:
     call COLD_SEG:thm_set
     call cp_repost              ; remembered on close (SPEC.md 31.8)
 %endif
-    call cp_thm_radios
-    jmp short .done
+    jmp cp_thm_radios
 
 .anim:
 %ifndef WM_ANIM
-    jmp short .done             ; no zoom in this build: the rows are drawn
+    ret                         ; no zoom in this build: the rows are drawn
 %else                           ; greyed and refuse, which is SPEC.md 47's
     cmp dx, CPH_A0Y1            ; predicate shared by the greying and the
     jl .done                    ; refusal rather than two opinions
@@ -3729,7 +4080,6 @@ cp_thm_click:
     call cp_thm_radios          ; owed: the zoom is not on screen, so there is
 %endif                          ; nothing to repaint and no [cp_dirty]
 .done:
-    pop ax
     ret
 
 ; -----------------------------------------------------------------------------
@@ -3798,7 +4148,6 @@ cp_thm_radios:
 ; and packs them (SPEC.md 30.5.1), so every edge is available on every adapter.
 ; -----------------------------------------------------------------------------
 cp_dock_paint:
-    call kentm_si
 
 
     call cp_lbl                 ; row 0
@@ -3810,9 +4159,8 @@ cp_dock_paint:
     call cp_lbl                 ; the check box's label
     dw cp_s_kauto, CP_PLX, CPK_AY + CP_PLDY
 
-    call cp_dock_ctls
+    jmp cp_dock_ctls
 
-    jmp kretm_si
 
 ; -----------------------------------------------------------------------------
 ; cp_dock_ctls - the three radios and the check box
@@ -3873,8 +4221,6 @@ cp_dock_ctls:
 ; buys draws them in the right place anyway.
 ; -----------------------------------------------------------------------------
 cp_dock_click:
-    push ax
-
     cmp dx, CPK_B0Y1
     jl .done
     cmp dx, CPK_B2Y2
@@ -3912,28 +4258,465 @@ cp_dock_click:
     xor al, DOCK_F_AUTO
 
 .change:
-    cmp al, [dock_cfg]
+    mov ah, al                  ; the new byte in, AH = the byte it replaces
+    xchg ah, [dock_cfg]         ; (the same byte back, when it is the same)
+    cmp ah, al
     je .done                    ; already the setting: change nothing
-    mov ah, [dock_cfg]
-    mov [dock_cfg], al
     CPXF dock_apply             ; IN THIS IMAGE (KSW_SECT, kernel.asm)
     jnc .changed
     mov [dock_cfg], ah          ; failed enable: keep the working preference
-    push si
-    CPSTAGE cp_dock_fail
-    call cp_toast
-    pop si
-    jmp short .done
+    mov si, cp_dock_fail        ; the IMAGE's line: a toast copies it
+    jmp sc_m_say
 .changed:
     call cp_repost              ; remembered on close (SPEC.md 31.8)
                                 ; ui_task repaints the world (SPEC.md 13)
                                 ; ...and SAY SO once (SPEC.md 13.13)
+.done:                          ; NO BANK: cp_item_click's is the page's
+    ret                         ; (driver size pass 2)
+
+TOASTSTR cp_dock_fail, 'Dock Module Unavailable'
+
+%endif
+
+%ifdef KERN_BIG
+; =============================================================================
+; Wallpaper page (SPEC.md 136.8), PANE-relative. kern_big, kern_emu, kern_mega.
+; Seven radios of the Theme page's 16px pitch - None, then the six built-ins -
+; and a framed swatch of the ground. The swatch is thm_desk over the frame:
+; the LIVE wallpaper at this display's depth, laid by the desktop's own
+; renderer, so the page reads no file and a paint cannot show a stale picture.
+; =============================================================================
+CPW_R0Y   equ 18                ; None's glyph top (the Theme page's)
+CPW_ROWH  equ 16
+CPW_NROW  equ 7
+CPW_B0Y1  equ CPW_R0Y - 4       ; 14: row 0's band top; bands run on, 16 each
+CPW_PX1   equ 138               ; the preview frame, outer: 76 x 52
+CPW_PY1   equ CPW_R0Y
+CPW_PX2   equ CPW_PX1 + 75
+CPW_PY2   equ CPW_PY1 + 51
+%if CPW_R0Y + (CPW_NROW - 1) * CPW_ROWH + CP_GW > CP_CH
+%error "ctrl: the Wallpaper page's rows run past the pane (SPEC.md 136.8.2)"
+%endif
+%if CPW_PX2 > CP_PRGT
+%error "ctrl: the Wallpaper page's preview runs past the pane's right edge"
+%endif
+CPW_BX1   equ CPW_PX1           ; Browse... (SPEC.md 136.12.5): the preview's
+CPW_BX2   equ CPW_PX2           ; columns, the Theme page's corner rows
+CPW_BY1   equ CP_CH - CPH_BTM - CPH_BTH  ; 110
+CPW_BY2   equ CPW_BY1 + CPH_BTH - 1      ; 125: row 6's band ends here too
+CPW_CBRW  equ CPW_NROW + 1      ; its control id, 8: the radios are 1..7
+%if CPW_BY2 != CPW_B0Y1 + CPW_NROW * CPW_ROWH - 1
+%error "ctrl: Browse... must end on the last radio band (SPEC.md 136.12.5)"
+%endif
+
+cp_wal_paint:
+    call kentm_si
+    cmp byte [cs:cp_wal_have], 0
+    jne .probed
+    call cp_wal_probe           ; once a panel: which built-ins are on the disk
+.probed:
+    xor si, si                  ; SI = the row's offset in cp_wal_nm
+    mov dx, CPW_R0Y + CP_PLDY
+.row:
+    push si
+    push dx
+    mov ax, si
+    shr al, 1                   ; AL = the row
+    call cp_wal_ok
+    call cp_pencf               ; GREYED when its file is not there (136.8.5)
+    CPSTAGEX cp_wal_nm
+    mov cx, CP_PLX
+    call cp_runp
+    pop dx
+    pop si
+    add dx, CPW_ROWH
+    add si, 2
+    cmp si, CPW_NROW * 2
+    jb .row
+    call cp_penlive
+    call cp_wal_ctls
+    lea ax, [di+CPW_PX1]
+    lea bx, [bp+CPW_PY1]
+    lea cx, [di+CPW_PX2]
+    lea dx, [bp+CPW_PY2]
+    call cp_penlive             ; a run clipped whole leaves the pen at its
+    call KERNEL_SEG:cw_gfx_frame    ; GROUND, so set it outright
+    lea ax, [di+CPW_PX1+1]
+    lea bx, [bp+CPW_PY1+1]
+    lea cx, [di+CPW_PX2-1]
+    lea dx, [bp+CPW_PY2-1]
+    call KERNEL_SEG:cw_thm_desk ; the ground, clipped by the window's region
+    call cp_black               ; ...which leaves its own pen in [gfx_color]
+    jmp kretm_si
+
+; cp_wal_ctls - the seven radios, the live row's dot on
+; in:  DI = pane left, BP = pane top; gfx lock held
+; out: nothing (all registers preserved)
+cp_wal_ctls:
+    call kentm_si
+    call cp_wal_live            ; BL = the live row (0FFh: none of them)
+    inc bl                      ; ...as a control id, 1..7 (0FFh -> 0: none)
+    lea dx, [bp+CPW_R0Y]
+    xor al, al
+.row:
+    push ax
+    push bx
+    push dx
+    lea cx, [di+CP_PGX]
+    mov bh, al
+    inc bh                      ; control id 1..7
+    call cp_wal_ok              ; CF = greyed: the dot is drawn, dimmed
+    mov ax, OS88UI_GRADIO
+    adc ah, 0                   ; ...AH = OS88UI_DIS (1) or 0
+    cmp bh, bl
+    call cp_gz
+    pop dx
+    pop bx
+    pop ax
+    add dx, CPW_ROWH
+    inc al
+    cmp al, CPW_NROW
+    jb .row
+    call cp_wal_btn             ; ...and Browse... (SPEC.md 136.12.5)
+    jmp kretm_si
+
+; cp_wal_btn - the Browse... button, pressed if it is the one down (13.8.3).
+; Never greyed: whether WALLIMP.O88 is anywhere is a disk question (136.12.3)
+cp_wal_btn:
+    call kentm_bp
+    mov ax, CPW_BX1
+    mov dx, CPW_BY1
+    mov cx, CPW_BX2
+    mov bx, CPW_BY2
+    call cp_krect               ; BX = os88ui_krect
+    CPSTAGE cp_s_wbrw
+    mov al, CPW_CBRW
+    jmp cp_btfill
+
+; cp_wal_live - which radio is the live wallpaper? (SPEC.md 136.8.4)
+; out: BL = 0 for None, 1..6 for a built-in, 0FFh for a file that is no row
+;      (the gate's name is the .WAL header's, ended by a NUL or its padding);
+;      every other register preserved
+cp_wal_live:
+    push ax
+    push si
+    push di
+    push bp
+    xor ax, ax
+    call cp_wall_gate           ; AL = shown, SI = its name; CF = no gate
+    mov bx, 0                   ; (a `mov` keeps CF)
+    jc .out
+    or al, al
+    jz .out
+    mov bx, 2                   ; row 1's offset
+.row:
+    mov di, [cs:bx + cp_wal_nm]
+    push si
+.c:
+    mov al, [cs:di]
+    inc di
+    or al, al
+    jz .end
+    cmp al, [si]
+    jne .no
+    inc si
+    jmp short .c
+.end:
+    test byte [si], 0DFh        ; ZF = a NUL or a space: the name ended too
+.no:
+    pop si
+    je .found
+    add bx, 2
+    cmp bx, CPW_NROW * 2
+    jb .row
+    mov bl, 0FFh
+    jmp short .out
+.found:
+    shr bx, 1
+.out:
+    pop bp
+    pop di
+    pop si
+    pop ax
+    ret
+
+; cp_wal_click - a click inside the Wallpaper page (SPEC.md 136.8.4)
+; in:  DI = pane left, BP = pane top, CX = pane-relative x (ignored),
+;      DX = pane-relative y; gfx lock held by the caller
+; out: nothing (flags only)
+cp_wal_click:
+    push ax
+    cmp cx, CPW_BX1             ; --- Browse..., claimed only INSIDE its
+    jl .rows                    ; rectangle and BEFORE the bands, which
+    cmp cx, CPW_BX2             ; ignore x and run under it (136.12.5)
+    jg .rows
+    cmp dx, CPW_BY1
+    jl .rows
+    cmp dx, CPW_BY2
+    jg .rows
+    mov al, CPW_CBRW
+    call cp_ctl                 ; it FIRES ON THE RELEASE: a window is no
+    jc .done                    ; safe prefix action (13.6)
+    mov al, WLG_BROWSE
+    jmp short .go
+.rows:
+    mov ax, dx
+    sub ax, CPW_B0Y1
+    jl .done                    ; SIGNED, as every page (cp_onclick_x)
+    mov cl, 4
+    shr ax, cl                  ; the row: the bands are 16 tall
+    cmp al, CPW_NROW
+    jae .done
+    call cp_wal_ok
+    jc .done                    ; greyed is inert, press and release (47 rule 2)
+    inc al                      ; control id 1..7
+    call cp_ctl
+    jc .done
+    dec al
+    push ax
+    call cp_wal_live            ; BL = the live row
+    pop ax
+    cmp al, bl
+    je .done                    ; already live: draw nothing, read nothing
+    or al, al
+    jz .none
+    call cp_wal_path            ; SI = 'NAME.WAL', staged
+    mov al, 1
+    jmp short .go
+.none:
+    mov al, 2
+.go:
+    call cp_wall_gate           ; the read, the write and the repost are its
+    jnc .done
+    push si
+    CPSTAGE cp_wal_fail
+    call cp_toast
+    pop si
 .done:
     pop ax
     ret
 
-TOASTSTR cp_dock_fail, 'Dock Module Unavailable'
+; cp_wal_path - row AL (1..6)'s file, as the gate takes it: its name upper-cased
+; with '.WAL' after it (SPEC.md 136.4 - a name with no '\' is in SYSTEM\WALLPAPR\)
+; out: SI = cp_sbuf; clobbers AX, BX
+cp_wal_path:
+    mov ah, 0
+    mov si, ax
+    shl si, 1
+    CPSTAGEX cp_wal_nm
+    mov bx, si
+.u:
+    mov al, [bx]
+    or al, al
+    jz .e
+    and al, 0DFh
+    mov [bx], al
+    inc bx
+    jmp short .u
+.e:
+    mov byte [bx], '.'
+    mov word [bx+1], 'WA'
+    mov word [bx+3], 'L'        ; 'L', then the NUL
+    ret
 
+; cp_wal_ok - may row AL (0 None, 1..6) be chosen? (SPEC.md 136.8.5)
+; out: CF = 1 its file is not in SYSTEM\WALLPAPR\ (greyed); all else kept
+cp_wal_ok:
+    push ax
+    push cx
+    mov cl, al
+    or al, al
+    jz .ok                      ; None needs no file (CF = 0)
+    mov al, [cs:cp_wal_have]    ; bit row-1 = present
+    shr al, cl                  ; CF = bit row-1
+    cmc
+.ok:
+    pop cx
+    pop ax
+    ret
+
+; cp_wal_probe - which of the six files are on the boot volume? ONCE per panel
+; (the module's scratch is zero at load). Bit 7 = probed, bit n-1 = row n there.
+; A disk that cannot be read proves nothing, so then every row stays live
+; (47 rule 3: grey a fact); a missing SYSTEM or WALLPAPR folder IS the fact.
+; The user's volume and folder are banked and put back (SPEC.md 51.5.2.1).
+cp_wal_probe:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    CSDO mov byte [CSEG cp_wal_have], 0FFh
+    CPXC drv_vol_bank
+    CPXC drv_mounted
+    jc .back                    ; unknown: all live
+    CSDO mov byte [CSEG cp_wal_have], 80h
+    CPSTAGE cp_wsys
+    call cp_wal_cd
+    jc .back
+    CPSTAGE cp_wwp
+    call cp_wal_cd
+    jc .back
+    mov di, 1
+.r:
+    mov ax, di
+    call cp_wal_path            ; SI = 'NAME.WAL', staged
+    call COLD_SEG:dwf_dskw_stat
+    jc .nx
+    mov cx, di
+    dec cx
+    mov al, 1
+    shl al, cl
+    CSDO or [CSEG cp_wal_have], al
+.nx:
+    inc di
+    cmp di, CPW_NROW
+    jb .r
+.back:
+    CPXC drv_vol_back
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; cp_wal_cd - stand in the folder SI (staged) of the boot volume; CF = 1 not
+cp_wal_cd:
+    call COLD_SEG:dwf_dskw_stat
+    jc .r
+    test al, 10h
+    jz .no                      ; a FILE of that name
+%ifdef OS88_FAT32
+    mov ax, bx
+    CLU_TAX
+%else
+    or bx, bx
+%endif
+    jz .no
+    mov al, [dsk_bootvol]
+    call COLD_SEG:dskf_dsk_goto
+.r:
+    ret
+.no:
+    stc
+    ret
+
+; -----------------------------------------------------------------------------
+; cp_brw_done - the Browse dialog's answer (SPEC.md 136.12.3), entered FAR from
+; modc_e_ondrag's head (it ends in kretf_bp)
+; in:  AL = the mode, SI = the panel's window, DI = fdlg_name (the chosen bare
+;      8.3 name), DX:CX = its size; the gfx lock held, the dialog down, the
+;      chosen volume and folder CURRENT (SPEC.md 38.6, 38.7 step 7)
+; out: nothing; every register kept
+;
+; A PNG or a JPEG (by EXTENSION) starts WALLIMP.O88 with it as its document by
+; the double-click's own route - POSTED, because this runs under the gfx lock
+; and a launch wants it free (assoc_post's reason). ANYTHING ELSE is offered
+; to CPG_WALL's HERE as a .WAL, whose checks are the refusal: a file that is
+; not one - too long, or any field wrong - is WLR_BAD before it changes a thing.
+; -----------------------------------------------------------------------------
+cp_brw_done:
+    call kentm_bp
+    mov bx, di
+.dot:
+    mov al, [bx]
+    inc bx
+    or al, al
+    jz .wal                     ; no extension: not a picture
+    cmp al, '.'
+    jne .dot
+    mov si, cp_brw_ext
+.row:
+    mov ax, [cs:si]
+    cmp ax, [bx]
+    jne .next
+    mov al, [cs:si+2]
+    cmp al, [bx+2]
+    je .pic
+.next:
+    add si, 3
+    cmp si, cp_brw_ext + 9
+    jb .row
+.wal:
+    mov si, di
+    mov al, WLG_HERE            ; read where the dialog stands, checked,
+    call cp_wall_gate           ; written and shown - or nothing changes
+    jnc .out
+    mov si, cp_brw_nty          ; 'Not a PNG, JPG or WAL'
+    cmp al, WLR_BAD
+    je .say
+.fail:
+    mov si, cp_wal_fail
+.say:
+    call cp_stage
+    call cp_toast
+.out:
+    jmp kretf_bp
+
+    ; --- a PNG or a JPEG: WALLIMP.O88, with the picture (SPEC.md 136.12.3) --
+.pic:
+    mov si, di                  ; THE LOCATOR (21.5.3.3), from where the
+    mov di, assoc_doc           ; dialog stands - before anything moves
+    mov cx, FD_NAMEMAX + 1
+    CPXC dsk_ncopy
+    mov ax, [dsk_cwd]
+    mov [assoc_dclus], ax
+%ifdef OS88_FAT32
+    mov ax, [dsk_cwd+2]
+    mov [assoc_dcluh], ax
+%endif
+    mov al, [disk_drive]
+    mov [assoc_ddrv], al
+    CPSTAGE cp_brw_stem         ; THE SLOT: WALLIMP declares no extension, so
+    CPXC assoc_stem_of          ; no harvest made it one - taken by its stem,
+    mov si, di                  ; padded into assoc_stemb (app_new's input)
+    CPXC assoc_app_get          ; AL = the slot (an old one by name)
+    jc .fail                    ; every slot taken
+    cbw
+    xchg bx, ax                 ; BX = the slot, BH = 0
+    cmp byte [assoc_drv+bx], 0FFh
+    jne .post                   ; seen before: its hint stands
+    push bx                     ; NEVER SEEN: the hint is the boot volume's
+    CPXC drv_vol_bank           ; SYSTEM\ - rung 1 re-checks the name there
+    CPXC drv_mounted
+    jc .back
+    CPSTAGE cp_wsys
+    call cp_wal_cd              ; standing in it (the page's own probe walk)
+    jc .back
+    pop bx
+    push bx
+    CPXC assoc_hint_here        ; [disk_drive]:[dsk_cwd] into slot BL's hint
+.back:
+    CPXC drv_vol_back
+    pop bx
+.post:
+    mov [assoc_dapp], bl        ; POSTED: ui_task's next pass runs assoc_run,
+    mov word [assoc_pwin], ASSOC_PWBANK ; which finds the program (54.4.2) or
+    inc byte [ui_post]          ; says 'Needs WALLIMP.O88' (54.4.1)
+    jmp kretf_bp
+
+TOASTSTR cp_wal_fail, 'Wallpaper unavailable'
+TOASTSTR cp_brw_nty, 'Not a PNG, JPG or WAL'
+cp_brw_ext:  db 'PNGJPGJPE'     ; the pictures Browse hands to WALLIMP
+CPS cp_brw_stem, 'WALLIMP'      ; the importer's stem (assoc_stem_of pads it)
+CPS cp_s_wbrw, 'Browse...'
+CPS cp_wsys, 'SYSTEM'
+CPS cp_wwp, 'WALLPAPR'
+CPS cp_s_wal, 'Wallpaper'
+CPS cp_wn0, 'None'
+CPS cp_wn1, 'Bricks'
+CPS cp_wn2, 'Weave'
+CPS cp_wn3, 'Circuit'
+CPS cp_wn4, 'Floppies'
+CPS cp_wn5, 'Waves'
+CPS cp_wn6, 'Stone'
+cp_wal_nm: dw cp_wn0, cp_wn1, cp_wn2, cp_wn3, cp_wn4, cp_wn5, cp_wn6
+section .modcb
+cp_wal_have: resb 1             ; cp_wal_probe's answer; 0 = not probed yet
+section .modu
 %endif
 
 ; =============================================================================
@@ -3962,20 +4745,17 @@ cp_key_pending equ cp_key_state + 1
 cp_key_text equ cp_key_state + 2
 
 cp_key_paint:
-    call kentm_si
-    xor si, si
-    mov dx, CPQ_R0Y + CP_PLDY
+    lea cx, [di+CP_PLX]         ; the labels' x, and row 0's baseline: cp_run
+    lea dx, [bp+CPQ_R0Y + CP_PLDY]  ; keeps both, so the loop steps DX (the
+    xor bx, bx                  ; Sound page's shape - driver size pass 2)
 .row:
-    push si
-    push dx
+    mov si, bx
     CPSTAGEX cp_key_names
-    mov cx, CP_PLX
-    call cp_runp
-    pop dx
-    pop si
+    call cp_run
     add dx, CPQ_ROWH
-    add si, 2
-    cmp si, CPQ_NROW * 2
+    inc bx
+    inc bx
+    cmp bx, CPQ_NROW * 2
     jb .row
     call cp_key_ctls
     call cp_blbl                ; the radios' glyphs leave their own pen
@@ -3989,7 +4769,7 @@ cp_key_paint:
     call cp_key_sample
     call cp_blbl                ; ...and so does the sample's
     dw cp_s_ksave, CP_PMX, 122
-    jmp kretm_si
+    ret
 
 cp_key_ctls:
     call kentm_si
@@ -4010,9 +4790,8 @@ cp_key_dot:
     mov bh, al
     mov ah, CPQ_ROWH
     mul ah
-    add ax, bp
-    add ax, CPQ_R0Y
-    mov dx, ax
+    lea dx, [bp+CPQ_R0Y]
+    add dx, ax
     lea cx, [di+CP_PGX]
     mov al, bh
     inc bh                      ; control IDs 1..5
@@ -4045,7 +4824,6 @@ cp_key_sample:
     jmp cp_brun
 
 cp_key_click:
-    call kentm_si
     cmp cx, CP_PGX
     jl .out
     cmp cx, CP_PRGT
@@ -4063,8 +4841,8 @@ cp_key_click:
 %endif
     inc al                      ; zero means no staged transaction
     CSDO mov [CSEG cp_key_pending], al
-.out:
-    jmp kretm_si
+.out:                           ; NO BANK: cp_item_click's is the page's
+    ret                         ; (driver size pass 2)
 
 cp_key_apply:
     mov bl, [cs:cp_key_pending]
@@ -4088,6 +4866,10 @@ cp_key_apply:
     mov al, bl
     jmp cp_key_dot
 .failed:
+%ifdef KERN_BIG
+    mov si, cp_s_kfailed        ; the IMAGE's line (sc_m_say: a toast copies
+    jmp sc_m_say                ; it) - driver size pass 2
+%else
     CPSTAGE cp_s_kfailed
     push es
     push ds
@@ -4095,6 +4877,7 @@ cp_key_apply:
     xor cx, cx
     KDOOR toast_show
     pop es
+%endif
 .out:
     ret
 
@@ -4183,7 +4966,6 @@ TOASTSTR cp_s_kfailed, 'Keyboard not loaded'
 ; out: nothing (all registers preserved)
 ; -----------------------------------------------------------------------------
 cp_fdd_paint:
-    call kentm_si                ; KENT: push ax..si
 
 
     xor bx, bx                  ; BL = the row
@@ -4224,7 +5006,7 @@ cp_fdd_paint:
     call cp_lbl
     dw cp_s_fcap, CP_PMX, CPF_CAPY
 
-    jmp kretm_si
+    ret
 
 ; -----------------------------------------------------------------------------
 ; cp_fdd_click - a press inside the Floppy page
@@ -4238,8 +5020,6 @@ cp_fdd_paint:
 ; of its row, as a radio's is.
 ; -----------------------------------------------------------------------------
 cp_fdd_click:
-    call kentm_si                ; KENT: push ax..si
-
     cmp cx, CPF_BX2
     jg .done
     mov ax, dx
@@ -4292,9 +5072,9 @@ cp_fdd_click:
 .changed:
     call cp_wdset               ; remembered on close (SPEC.md 31.8)
     stc                         ; the old caption may be longer
-    call cp_fdcap
-.done:
-    jmp kretm_si
+    jmp cp_fdcap
+.done:                          ; NO BANK: cp_item_click's is the page's
+    ret                         ; (driver size pass 2)
 
 ; -----------------------------------------------------------------------------
 ; cp_fdcap - row BL's box caption, the setting it holds
@@ -4493,8 +5273,6 @@ CPS cp_s_fcap,  'Applies at the next restart'
 ; repaints the windows that quote the mode (SPEC.md 13/14).
 ; -----------------------------------------------------------------------------
 cp_sched_click:
-    push ax
-
     cmp dx, CP_B0Y1             ; outside both bands (the heading above and
     jl .done                    ; the caption below included): nothing
     cmp dx, CP_B1Y2
@@ -4504,25 +5282,25 @@ cp_sched_click:
     cmp dx, CP_B0Y2
     jg .set
     mov al, 0                   ; upper band = Pre-emptive
-.set:
-    mov ah, al                  ; AH = the mode this row selects
+.set:                           ; AL = the mode this row selects...
 %ifdef KERN_BIG
     call cp_ctli                ; ...and it IS the control: id 1 or 2
-    jc .done                    ; (SPEC.md 13.8.3)
+    jc .done                    ; (SPEC.md 13.8.3) - AL kept
 %endif
-    mov al, [sch_coop]          ; AL = the live mode (SPEC.md 8.2)
-    cmp al, ah
+    cmp al, [sch_coop]          ; the live mode (SPEC.md 8.2)
     je .done                    ; that row is already live: change nothing
-    mov al, ah
-    call cp_schset              ; live on the next tick (SPEC.md 8.2)
+    pushf                       ; cp_schset (sched.inc), written at its one
+    cli                         ; caller: no tick between the two stores, and
+    mov [sch_coop], al          ; AL already 0 or 1 - live on the next tick
+    mov byte [sch_hold], SCH_WD_TICKS   ; (SPEC.md 8.2), the incoming mode
+    popf                        ; with a full watchdog budget
     call cp_repost              ; ...and remembered on close (31.8)
                                 ; ui_task step 3 repaints the About box's
                                 ; ...and SAY SO once (SPEC.md 13.13)
                                 ; third line and any other mode-quoting
                                 ; window, outside the lock (SPEC.md 13)
-    call cp_radios              ; the two glyph boxes only
-.done:
-    pop ax
+    jmp cp_radios               ; the two glyph boxes only
+.done:                          ; (no register is banked: see cp_item_click)
     ret
 
 ; -----------------------------------------------------------------------------
@@ -4569,9 +5347,9 @@ cp_radios:
 ; out: CF = 0 yes, CF = 1 no
 ; clobbers: nothing (flags)
 ; -----------------------------------------------------------------------------
-cp_vid_rowok:
-    call vid_avail_test         ; in this image (KSW_SECT, kernel.asm)
-    ret
+cp_vid_rowok equ vid_avail_test ; in this image (KSW_SECT, kernel.asm): the
+                                ; same contract, so the name is the routine's
+                                ; (driver size pass 2: -4 and a call a row)
 
 ; -----------------------------------------------------------------------------
 ; cp_vid_pick - the pending adapter, resolved (module internal)
@@ -4626,15 +5404,11 @@ cp_vid_slot:
     inc bl
     cmp bl, VID_KIND_MAX + 1    ; VID_VGA / VID_HERC / VID_CGA / VID_EGA, and
     jb .n                       ; VID_VESA with the external renderer
-    pop cx
-    pop bx
-    stc                         ; fewer rows than the slot asked for
-    ret
-.hit:
+    cmc                         ; CF = 1: fewer rows than the slot asked for
+.hit:                           ; (je: CF = 0) - one tail, driver size pass 2
     mov al, bl
     pop cx
     pop bx
-    clc
     ret
 
 ; -----------------------------------------------------------------------------
@@ -4678,18 +5452,30 @@ cpf_vidok:
 ; -----------------------------------------------------------------------------
 ; cp_vid_rows - the radio rows: glyph and label, one per available adapter
 ; in:  DI = pane left, BP = pane top; gfx lock held
-; out: nothing (all registers preserved; leaves [gfx_color] = CBLACK)
+; out: nothing; DI and BP kept, AX..SI NOT (driver size pass 2): every caller
+;      is a page proc, whose bank is cp_item_paint's or cp_item_click's, or
+;      cp_tick_x, which banks for itself, and none reads them after; leaves [gfx_color] = CBLACK
 ;
 ; The label is drawn BEFORE the glyph because both want SI - the name out of
 ; cp_vidnam, then AX becomes the glyph's own argument - and os88ui_glyph
 ; fills its own box white
 ; first, so nothing is left half-erased between the two.
+;
+; cp_vid_dots is the same walk with NO LABEL: a row's click moves the dot,
+; and the labels beside it are the same pixels they were - redrawing them
+; was a font_run of up to 16 cells a row, ~10-15 ms each on the XT, for
+; nothing (PERFORMANCE.md rule 1; driver size pass 2's speed half). SI = -1
+; is the mode: a label stages into SI, which is then cp_sbuf, never -1.
 ; -----------------------------------------------------------------------------
+cp_vid_dots:
+    mov si, -1                  ; no labels
+    jmp short cp_vid_rows.pick
 cp_vid_rows:
-    call kentm_si                ; KENT: push ax..si
 %ifdef VID_EXT
     call cp_vid_vxlabel         ; 'Vesa WxHxB' for the row, from the class
 %endif                          ; chosen or the mode running (SPEC.md 120.6)
+    xor si, si                  ; (not -1: the labels too)
+.pick:
     call cp_vid_pick            ; [cp_vsel] now names a row that exists
     xor bl, bl                  ; BL = slot
 .r:
@@ -4704,6 +5490,8 @@ cp_vid_rows:
     lea dx, [bp+CPV_R0Y]
     add dx, ax
 
+    cmp si, -1                  ; cp_vid_dots: the glyph alone
+    je .glyph
     mov al, bh                  ; --- the label
     cbw                         ; (a VID_* kind, < 128)
     shl ax, 1
@@ -4715,7 +5503,7 @@ cp_vid_rows:
     add dx, CP_PLDY
     call cp_run
     pop dx
-
+.glyph:
     mov ax, OS88UI_GRADIO       ; --- the glyph (AH = 0: a listed adapter is
     cmp bh, [cp_vsel]           ; one the machine has, so no row refuses)
     jne .g
@@ -4728,7 +5516,7 @@ cp_vid_rows:
     cmp bl, CPV_NROWS
     jb .r
 .done:
-    jmp kretm_si
+    ret
 
 %ifdef VID_EXT
 ; -----------------------------------------------------------------------------
@@ -4757,11 +5545,9 @@ cp_vid_vxlabel:
     mov bl, cl
     and bl, VXC_YMASK
     shr bl, 1
-    shr bl, 1
-    mov ah, [cs:bx+vxc_y8tab]
-    mov bl, ah
-    xor ah, ah
-    xor bh, bh
+    shr bl, 1                   ; (BH is still 0)
+    mov bl, [cs:bx+vxc_y8tab]
+    xor ah, ah                  ; (driver size pass 2: -4)
     shl ax, 1
     shl ax, 1
     shl ax, 1                   ; AX = the width
@@ -4833,15 +5619,11 @@ cp_vid_vxcall:
     push bx
     push bp
     mov bx, vesa_row
-    cmp word [bx+DRVR_SEG], 0
-    je .no
+    cmp word [bx+DRVR_SEG], 1   ; CF = 1: no image (a segment is never 0
+    jb .no                      ; once loaded) - one tail, driver size pass 2
     mov bp, [bx+DRVR_ENT]
     CPXC drv_call
-    pop bp
-    pop bx
-    ret
 .no:
-    stc
     pop bp
     pop bx
     ret
@@ -4910,9 +5692,8 @@ cp_vid_mode:
     lea cx, [di+CP_PLX]         ; --- the label
     add cx, ax
     lea dx, [bp+CPV_MY + CP_PLDY]
-    push ax
-    call cp_brun
-    pop ax
+    call cp_brun                ; (it keeps AX: cp_run banks it, and cp_black
+                                ; is a store - driver size pass 2, -2)
 
     lea cx, [di+CP_PGX]         ; --- the glyph. The x offset is SPENT into CX
                                 ; before AX becomes the glyph's own argument,
@@ -4951,6 +5732,24 @@ cp_vid_mode:
 ; else on the UI task under the gfx lock.
 ; -----------------------------------------------------------------------------
 
+; ZF set when the button changes a live mode-6 ink. Both paint and hit
+; testing use the resolved pending adapter the radio walk published.
+cp_vid_inkok:
+    cmp byte [vid_kind], VID_CGA
+    jne .out
+    cmp byte [cp_vsel], VID_CGA
+.out:
+    ret
+
+; SI -> {next RGBI, button caption}. Only valid, visible inks reach the UI.
+cp_vid_inkrec:
+    mov al, [vid_cgaink]
+    cbw
+    shl ax, 1
+    xchg ax, si
+    mov si, [cs:si + cp_inktab]
+    ret
+
 cp_vid_btn:
     call kentm_bp
 
@@ -4960,12 +5759,21 @@ cp_vid_btn:
     mov bx, CPV_BTNY + CPV_BTNH - 1
     call cp_krect               ; BX = os88ui_krect, kept to cp_bemit below
 
+    call cp_vid_inkok
+    jne .adapter
+    call cp_vid_inkrec
+    inc si
+    call cp_stage
+    mov di, OS88UI_FILL
+    jmp short .button
+.adapter:
     call cpf_vidok              ; CF = 1 when there is nothing to activate
     mov di, OS88UI_FILL         ; the pane behind it is not white
-    jnc .live
-    or di, OS88UI_DIS           ; SPEC.md 47 rule 1: the frame AND the label
-.live:                          ; dither together, which is one flag now
+    adc di, 0                   ; ...| OS88UI_DIS (1): SPEC.md 47 rule 1, the
+                                ; frame AND the label dither together, which
+                                ; is one flag now
     CPSTAGE cp_s_vact
+.button:
 %ifdef KERN_BIG
     mov al, 1                   ; ...and pressed if it is being held; DIS
 %endif                          ; outranks DOWN inside os88ui_btn
@@ -4982,16 +5790,16 @@ cp_vid_btn:
 ; SPEC.md 47 rule 1's one predicate: the label's pen, the glyph's DIS and the
 ; click's refusal all read it. [vid_avail] is a fact fixed at boot (39.11.1).
 ; -----------------------------------------------------------------------------
+%if VID_KIND_MAX > VID_VESA
+  %error "cp_vid_fcok: kind >= VID_VESA must be exactly the VESA desktop"
+%endif
 cp_vid_fcok:
     test byte [vid_avail], VID_A_VGA
-    jz .no
-    cmp byte [vid_kind], VID_VESA       ; a VESA desktop's DAC 0..63 is its
-    jne .ok                             ; own palette (SPEC.md 135.9.1)
-.no:
     stc
-    ret
-.ok:
-    clc
+    jz .r                               ; no VGA: greyed
+    cmp byte [vid_kind], VID_VESA       ; a VESA desktop's DAC 0..63 is its
+    cmc                                 ; own palette (SPEC.md 135.9.1): the
+.r:                                     ; highest kind, so CF = 1 is VESA
     ret
 
 ; -----------------------------------------------------------------------------
@@ -5026,7 +5834,6 @@ cp_vid_fc:
 ; the click path exists for.
 ; -----------------------------------------------------------------------------
 cp_vid_paint:
-    call kentm_si
 
 
     call cp_vid_rows
@@ -5041,11 +5848,51 @@ cp_vid_paint:
     call cp_vid_btn
 %endif
 
+%ifdef KERN_BIG
+    call cp_pc1_probe
+    jc .caption
+    call cp_blbl
+    dw cp_s_p150, CPV_P1X0 + 18, CPV_CAPY
+    call cp_blbl
+    dw cp_s_p160, CPV_P1X1 + 18, CPV_CAPY
+    jmp short .done
+.caption:
+%endif
     call cp_blbl                ; ...and the caption, LAST on the page as it
                                 ; is on every other one
     dw cp_s_vcap, CP_PMX, CPV_CAPY
+.done:
+    ret
 
+%ifdef KERN_BIG
+%include "pc1video.inc"
+    PC1_VIDEO cp_pc1
+
+; Only the glyph cells are redrawn on a press/release or choice change.
+cp_pc1_glyphs:
+    call kentm_si
+    call cp_pc1_probe
+    jc .out
+    lea cx, [di+CPV_P1X0]
+    lea dx, [bp+CPV_P1Y]
+    mov bh, 6
+    cmp byte [drv_cfg+CFG_PC1], 60
+    jne .fifty
+    mov bl, 60
+    jmp short .first
+.fifty:
+    mov bl, 50                  ; no override: documented BIOS default
+.first:
+    cmp bl, 50
+    call cp_rad
+    lea cx, [di+CPV_P1X1]
+    lea dx, [bp+CPV_P1Y]
+    mov bh, 7
+    cmp byte [drv_cfg+CFG_PC1], 60
+    call cp_rad
+.out:
     jmp kretm_si
+%endif
 
 ; -----------------------------------------------------------------------------
 ; cp_vid_set - SPEC.md 31.10's Activate: put the desktop on adapter AL
@@ -5120,8 +5967,45 @@ cp_vgc_tog:
 ; lock (SPEC.md 13/31.2), and that is the only correct redraw here.
 ; -----------------------------------------------------------------------------
 cp_vid_click:
-    call kentm_si
-
+%ifdef KERN_BIG
+    cmp dx, CPV_P1Y - 2
+    jl .normal
+    cmp dx, CPV_P1Y + CP_GW - 1
+    jg .normal
+    cmp dx, CPV_MB2             ; the desktop row's band reaches CPV_MB2, and
+    jg .p1                      ; where that row is drawn the overlap is ITS
+    CPXK vid_dual_ok
+    jnc .normal
+.p1:
+    call cp_pc1_probe
+    jc .normal
+    cmp cx, CP_PGX
+    jl .pdone
+    cmp cx, CP_PRGT
+    jg .pdone
+    mov al, 6
+    cmp cx, CPV_P1HIT
+    jl .pid
+    inc al
+.pid:
+    call cp_ctl
+    jc .pdone
+    cmp al, 6
+    mov al, 50
+    je .papply
+    mov al, 60
+.papply:
+    call cp_pc1_apply           ; ALWAYS: 65h is write-only, so the dot shown
+    jc .pdone                   ; is not proof of the hardware (a resume, or a
+    cmp al, [drv_cfg+CFG_PC1]   ; utility run since) - and re-clicking it is
+    je .pdone                   ; how the user puts it back (SPEC.md 31.10.5)
+    mov [drv_cfg+CFG_PC1], al
+    call cp_wdset
+    call cp_pc1_glyphs
+.pdone:                         ; NO BANK: cp_item_click's is the page's
+    ret
+.normal:
+%endif
     cmp dx, CPV_BB1             ; --- the Activate button ---
     jl .rows
     cmp dx, CPV_BB2
@@ -5135,6 +6019,22 @@ cp_vid_click:
 %else
     jg .done
 %endif
+    call cp_vid_inkok
+    jne .adapter
+%ifdef KERN_BIG
+    mov al, 1                   ; this is the same real button, firing on release
+    call cp_ctl
+    jc .done
+%endif
+    call cp_vid_inkrec
+    mov al, [cs:si]
+    mov [vid_cgaink], al
+    CPXK vid_ink_apply
+%ifdef KERN_BIG
+    call cp_wdset
+%endif
+    jmp cp_vid_btn              ; only the button caption changed in VRAM
+.adapter:
     call cpf_vidok              ; greyed: the dot is already on the running
     jc .done                    ; adapter, so a refused press says nothing
                                 ; more (SPEC.md 47 rule 5)
@@ -5148,15 +6048,15 @@ cp_vid_click:
 %ifdef VID_EXT
     mov cl, [drv_cfg+CFG_VE]    ; the VESA row's class (SPEC.md 120.6)
 %endif
-    call cp_vid_set             ; ...and remembered on close (SPEC.md 31.8):
+    jmp cp_vid_set              ; ...and remembered on close (SPEC.md 31.8):
                                 ; the whole screen is a new shape, and the
                                 ; wide face's CPG_VIDSET is this same body
 %else
     CPXF vid_switch             ; IN THIS IMAGE (KSW_SECT, kernel.asm)
     jc .done                    ; refused: the adapter went away under us
-    call cp_repost              ; ...remembered on close (SPEC.md 31.8)
+    jmp cp_repost               ; ...remembered on close (SPEC.md 31.8)
 %endif
-    jmp short .done             ; (the radio rows sit between: .done is
+                                ; (the radio rows sit between: .done is
                                 ; theirs, and in SHORT reach of every
                                 ; refusal above and of the desktop row below
                                 ; since kernel size pass 10 put them here -
@@ -5187,12 +6087,13 @@ cp_vid_click:
     je .done                    ; draws nothing
 %endif
     mov [cp_vsel], al
-    call cp_vid_rows            ; the dots...
+    call cp_vid_dots            ; the dots - and NOT the labels beside them,
+                                ; which did not change (driver size pass 2)
     call cp_vid_btn             ; ...and the button, which may have just
                                 ; un-greyed. The caption follows nothing now
                                 ; (SPEC.md 31.10.3), so it is not redrawn
-.done:
-    jmp kretm_si
+.done:                          ; NO BANK: cp_item_click's is the page's
+    ret                         ; (driver size pass 2)
 %ifdef VID_EXT
 .same:
     cmp al, VID_VESA
@@ -5204,8 +6105,8 @@ cp_vid_click:
     mov [drv_cfg+CFG_VE], cl
     call cp_wdset               ; remembered on close (SPEC.md 31.8)
     call cp_vid_rows            ; the label...
-    call cp_vid_btn             ; ...and the button, live when the class is
-    jmp .done                   ; not the one running
+    jmp cp_vid_btn              ; ...and the button, live when the class is
+                                ; not the one running
 %endif
 %ifdef KERN_BIG
 .fc:                            ; --- Force Color (SPEC.md 31.10.4, 39.30) ---
@@ -5217,8 +6118,7 @@ cp_vid_click:
     call cp_ctl                 ; ...and it fires on the RELEASE (13.8.3)
     jc .done
     call cp_vgc_tog             ; the bit, owed, and applied (below)
-    call cp_vid_fc
-    jmp short .done
+    jmp cp_vid_fc
 %endif
 .mode:                          ; --- the desktop row (SPEC.md 31.1.4) ---
 %ifdef KERN_BIG
@@ -5240,15 +6140,15 @@ cp_vid_click:
     add al, 2                   ; ids 2..4, the Activate button being 1
     call cp_ctl
     jc .done
-    sub al, 2
 %endif
-    call cp_vid_msel
+    call cp_vid_msel            ; (AL its answer: no `sub al, 2` owed)
     cmp al, ah
     je .done                    ; draw nothing, exactly like the rows above
     mov al, ah
-    call cp_vid_arr             ; NOTHING IS REDRAWN after it (below)
+    jmp cp_vid_arr              ; NOTHING IS REDRAWN after it (below)
+%else
+    ret
 %endif
-    jmp .done                   ; (near on kern_big: .fc's 0/1 store, 39.30)
 
 %ifdef KERN_BIG
 ; -----------------------------------------------------------------------------
@@ -5327,7 +6227,6 @@ cp_vid_arr:
 ; clobbers: nothing (flags only)
 ; -----------------------------------------------------------------------------
 cp_time_paint:
-    call kentm_si                ; KENT: push ax..si
 
     mov al, 1                   ; the page draw: everything (SPEC.md 31.5.1)
     call cp_time_rows           ; both field rows, from the live clock
@@ -5364,14 +6263,13 @@ cp_time_paint:
     add bx, bx                  ; it walks and the rung only on the path that
     CPSTAGEX cp_rtcnam, bx      ; sets [clk_rtc], so the two bytes cannot
     add cx, CPT_HWN * 8         ; disagree
-    call cp_run
+    jmp cp_run
 %else                           ; kern_small: no rung is assembled at all
     CPSTAGE cp_s_tnrt           ; (SPEC.md 37.0.1), so clk_probe can only answer
     mov cx, CP_PMX              ; CF = 1 and [clk_tier] is CLK_T_NONE for ever
     mov dx, CPT_CAP2Y
-    call cp_runp
+    jmp cp_runp
 %endif
-    jmp kretm_si
 
 ; -----------------------------------------------------------------------------
 ; cp_time_click - a click inside the Date/Time page
@@ -5389,9 +6287,6 @@ cp_time_paint:
 ; close (cp_flush_close_x, SPEC.md 37.94), never from here.
 ; -----------------------------------------------------------------------------
 cp_time_click:
-    push ax
-    push bx
-
     cmp dx, CPT_OB0Y1
     jge .opt                    ; below the buttons: the option rows
 
@@ -5420,7 +6315,6 @@ cp_time_click:
     ; [cp_tsel] MOVES FIRST, because cp_time_fld reads it to decide which way
     ; round a field goes: the old field then tests as plain and gets the white
     ; box, which is exactly what is wanted.
-    push ax
     mov ah, [cp_tsel]           ; AH = the field the caret is LEAVING
     mov [cp_tsel], al
     mov byte [cp_tfull], CPT_FBOX
@@ -5429,9 +6323,8 @@ cp_time_click:
     mov al, [cp_tsel]
     call cp_time_fld            ; ...and the one that gains it
     mov byte [cp_tfull], 0
-    pop ax
 .donej:                         ; ...and the four refusals around it
-    jmp .done
+    ret
 
 .btn:                           ; --- the button column ---
     cmp cx, CPT_BX + CPT_BW - 1
@@ -5448,11 +6341,9 @@ cp_time_click:
     jg .done
 .step:
 %ifdef KERN_BIG
-    mov al, 5                   ; '+' is 5 and '-' is 6; BL carries which and
-    cmp bl, 1                   ; is what the action below reads
-    je .stepc
-    inc al
-.stepc:
+    mov al, 11                  ; '+' is 5 and '-' is 6; BL carries which (1 or
+    sub al, bl                  ; -1) and is what the action below reads: 10
+    shr al, 1                   ; or 12, halved (driver size pass 2: -3)
     call cp_ctl
     jc .done
 %endif
@@ -5468,8 +6359,7 @@ cp_time_click:
                                 ; own [clk_dirty] still says whether the clock
                                 ; is owed; this says the panel is.
     xor al, al                  ; a +/- step changes DIGITS and not the layout
-    call cp_time_rows
-    jmp .done
+    jmp cp_time_rows
 
 .opt:                           ; --- the two display options (SPEC.md 37) ---
     cmp dx, CPT_OB1Y2
@@ -5504,12 +6394,10 @@ cp_time_click:
                                 ; fix a flicker would be a worse flash
     call cp_timechk             ; the glyph...
     mov al, 1                   ; 12/24 changes the FIELD COUNT, so the band
-    call cp_time_rows           ; ...and the rows it just re-formatted
+    jmp cp_time_rows            ; ...and the rows it just re-formatted
 
-.done:
-    pop bx
-    pop ax
-    ret
+.done:                          ; (no register is banked: cp_item_click's
+    ret                         ; bank is the page's - driver size pass 2)
 
 ; -----------------------------------------------------------------------------
 ; cp_tick_x - the once-a-second live refresh (far body of the cp_tick_x shim)
@@ -5530,7 +6418,29 @@ modc_e_tick:                    ; CPE_TICK, entered FAR (see kretf_bp)
 %endif
 cp_tick_x:
     call kentm_bp                ; KENT: push ax..bp
-
+%ifdef KERN_BIG
+    mov al, [cp_sel]            ; A DRIVER'S LIVE PAGE (SPEC.md 31.9.4)
+    cmp al, CP_ITEMS
+    jb .clock
+    test byte [ui_lastt], 1     ; on every SECOND system tick, ~9 Hz: the
+    jnz .out                    ; resident gate passes all 18.2 of them (the
+                                ; parity there was 7 more bytes, and kern_emu's
+                                ; rung had 16 left), and an odd one ends here
+    call cp_dtick               ; its DSV_CPTICK, asked again under the lock:
+    jc .out                     ; the page may have changed since the gate
+    CPXC cp_live                ; DI = the panel; CF = 1 it has gone
+    jc .out
+    mov bx, [di+I_WIN]
+    mov bp, wm_clip_set         ; THE PANEL'S CLIP, not wm_obscured's refusal:
+    call KERNEL_SEG:cw_mem_disp ; a live view keeps moving under a window that
+    jc .out                     ; overlaps it. CF = 1 hidden, or a saver
+    call cp_origin
+    add di, CP_RX               ; DI = pane left, BP = pane top
+    mov ax, DSV_CPTICK
+    call cp_drv_ev              ; CX/BX the size, SI the window (cp_drv_sz)
+    jmp short .out
+.clock:
+%endif
     cmp byte [cp_sel], CP_ITIME
     jne .out
     mov al, KIND_CTRL
@@ -5554,15 +6464,15 @@ cp_tick_x:
 ; cp_time_rows - redraw both field rows from the live clock
 ;
 ; in:  DI = pane left, BP = pane top; caller holds the gfx lock
-; out: nothing
-; clobbers: nothing (flags only; leaves [gfx_color] = CBLACK or CWHITE)
+; out: nothing; DI and BP kept, AX..SI NOT (driver size pass 2): every caller
+;      is a page proc, whose bank is cp_item_paint's or cp_item_click's, or
+;      cp_tick_x, which banks for itself, and none reads them after; leaves [gfx_color] = CBLACK or CWHITE
 ;
 ; Erases the band the rows occupy first (the button column excluded), so
 ; this is the single redraw path for everything that can change here: a new
 ; selection, a +/- step, and the once-a-second tick.
 ; -----------------------------------------------------------------------------
 cp_time_rows:
-    call kentm_si                ; KENT: push ax..si
 
     mov [cp_tfull], al          ; SPEC.md 31.5.1: 0 = the once-a-second tick
     or al, al
@@ -5592,7 +6502,7 @@ cp_time_rows:
     cmp al, ah
     jb .fld
 
-    jmp kretm_si
+    ret
 
 ; The editable fields, {x, w, y, pad} - stride 4, so index -> record is two
 ; shl-by-1s. The INDEX IS the field number clk_fld_str/clk_fld_adj take
@@ -5736,10 +6646,9 @@ cp_time_pick:
     cmp si, 4 + 11
     ja .next                    ; ...in y - 4 .. y + 11
     mov ax, bx                  ; hit: index = offset / 4
-    shr ax, 1
-    shr ax, 1
-    clc                         ; after the shifts - they write CF
-    jmp short .out
+    shr ax, 1                   ; ...and the shifts write CF = 0: an offset
+    shr ax, 1                   ; is a multiple of 4 (driver size pass 2: the
+    jmp short .out              ; clc that followed them went)
 .next:
     sub bx, 4
     jnc .scan                   ; ...past record 0: CF = 1, not found
@@ -5785,13 +6694,15 @@ cp_timechk:
 cp_timebtn:
     call kentm_bp
 
-    CPSTAGE cp_s_tplus
+    mov si, cp_s_tplus
     mov dx, CPT_BUY
     or al, al
     jz .have
-    CPSTAGE cp_s_tminus
+    mov si, cp_s_tminus
     mov dx, CPT_BDY
 .have:
+    call cp_stage               ; ONE staging, of the one label (driver size
+                                ; pass 2: -3, and '-' stages once)
     push ax                     ; AL = 0 '+' / 1 '-', for the id below
     mov ax, CPT_BX
     mov cx, CPT_BX + CPT_BW - 1
@@ -6014,13 +6925,11 @@ clk_step:
     jl .under                   ; 0xFF from a -1: wrap to the top
     mov al, cl                  ; past the max: wrap to the bottom
     ret
-.under:
-    mov al, ch
-    ret
 .lo:
     cmp al, cl
     jae .out
-    mov al, ch                  ; below the min: wrap to the top
+.under:                         ; (the two wraps to the top are one: driver
+    mov al, ch                  ; size pass 2) below the min, or 0xFF
 .out:
     ret
 
@@ -6093,14 +7002,18 @@ cp_flush_x:
     mov [cp_dsave], bl
     push si
     push es
+    PUSH_CSDATA                 ; every line is this image's, out through
+    pop es                      ; ES = CS - set once for both arms (driver
+                                ; size pass 2). The save's verdicts were a
+                                ; resident word table and three resident
+                                ; lines for a message only this image ever
+                                ; says (kernel size pass 9)
 %ifdef OS88_DRIVERS
     cmp byte [cs:cp_fdno], 0    ; the save turned Cylinder back to Auto
     je .verdict                 ; (SPEC.md 31.14): ONE line on the bar, so
     CSDO mov byte [CSEG cp_fdno], 0 ; it is chosen before the toast and not
-    cmp byte [cp_dsave], 0      ; drawn over 'Settings Saved' after it
-    jne .fdback
-    PUSH_CSDATA
-    pop es                      ; the line is this image's: a toast copies it
+    or bl, bl                   ; drawn over 'Settings Saved' after it -
+    jne .fdback                 ; BL is [cp_dsave]
     mov si, [cs:cp_fdnop]       ; a POINTER to image data, read `cs:` - the
                                 ; core has no cp_stage (that is .modu's), and
                                 ; the line goes out through ES = CS
@@ -6113,11 +7026,6 @@ cp_flush_x:
                                 ; saving Auto and saying 'Settings Saved'
 .verdict:
 %endif
-    PUSH_CSDATA                 ; every line is this image's, out through
-    pop es                      ; ES = CS. The save's verdicts were a
-                                ; resident word table and three resident
-                                ; lines for a message only this image ever
-                                ; says (kernel size pass 9)
     cmp bl, 1                   ; [cp_dsave] = 1, no system disk: its drive
     jne .tab                    ; letter copied in from the resident
     mov al, [cp_s_nodrv]        ; [cp_s_nodrv], which the mount stamps
@@ -6341,7 +7249,6 @@ cp_snd_lbl:   dw cp_s_sspk, cp_s_sfm, cp_s_ssb, cp_s_slpt
 ; out: nothing (all registers preserved)
 ; -----------------------------------------------------------------------------
 cp_snd_paint:
-    call kentm_si                ; KENT: push ax..si
 
 
     xor bx, bx                      ; BX = row 0..3
@@ -6381,9 +7288,8 @@ cp_snd_paint:
     call cp_snd_test
     call cp_snd_radios
 %endif
-    call cp_snd_note
+    jmp cp_snd_note
 
-    jmp kretm_si
 
 ; -----------------------------------------------------------------------------
 ; cp_snd_rowok - is tier row AL selectable? (module internal)
@@ -6425,9 +7331,8 @@ cp_snd_rowok:
     test byte [drv_svc+DSV_TIERS], bl
     pop bx                      ; POP does not touch flags
     jz .no
-.yes:
-    clc
-    ret
+.yes:                           ; CF = 0 on every way in: `or`, `test` and a
+    ret                         ; compare with 0 (driver size pass 2, -1)
 .no:
     stc
     ret
@@ -6595,7 +7500,9 @@ cp_snd_radios:
 ; -----------------------------------------------------------------------------
 ; cp_snd_note - the notice line: why the last click did not take (internal)
 ; in:  DI = pane left, BP = pane top; gfx lock held
-; out: nothing (all registers preserved)
+; out: nothing; DI and BP kept, AX..SI NOT (driver size pass 2): every caller
+;      is a page proc, whose bank is cp_item_paint's or cp_item_click's, or
+;      cp_tick_x, which banks for itself, and none reads them after
 ;
 ; Blank unless a tier change was refused, and it uses the LOADER's strings
 ; (drv_errstr) because a tier that cannot be had and a driver that cannot be
@@ -6603,7 +7510,6 @@ cp_snd_radios:
 ; vocabulary for both is one less thing for the user to map.
 ; -----------------------------------------------------------------------------
 cp_snd_note:
-    call kentm_si                ; KENT: push ax..si
     xor si, si                  ; SI = the note, or 0 for none: cp_drv_line
     mov bl, [cp_snd_err]        ; takes both, and the line is usually empty
     or bl, bl
@@ -6615,10 +7521,8 @@ cp_snd_note:
 .draw:
     lea dx, [bp+CPS_NOTEY]
     mov ax, CP_PMX              ; nothing to this line's left on this page
-    call cp_drv_line            ; the strings differ in length, so the TAIL is
+    jmp cp_drv_line             ; the strings differ in length, so the TAIL is
                                 ; what gets cleared - after the run, not before
-.out:
-    jmp kretm_si
 
 ; -----------------------------------------------------------------------------
 ; cp_snd_click - a click inside the Sound page
@@ -6633,8 +7537,6 @@ cp_snd_note:
 ; keep a machine that has the room off a tier it can afford (SPEC.md 34.8).
 ; -----------------------------------------------------------------------------
 cp_snd_click:
-    call kentm_si
-
     cmp dx, CPS_BTY1            ; --- the Test button ------------------------
     jl .rows
     cmp dx, CPS_BTY2
@@ -6652,8 +7554,8 @@ cp_snd_click:
     mov cx, 18                  ; page currently selects. UI priority, so it
     mov dl, SND_PRI_UI          ; outranks anything a package is playing -
     call KERNEL_SEG:apic_osapi_snd_tone       ; the user asked for it
-.tout:
-    jmp short .done
+.tout:                          ; NO BANK: cp_item_click's is the page's
+    ret                         ; (driver size pass 2)
 
 .rows:
     mov ax, dx                  ; --- the four tier rows --------------------
@@ -6696,9 +7598,9 @@ cp_snd_click:
     call cp_wdset
 .redraw:
     call cp_snd_radios
-    call cp_snd_note
+    jmp cp_snd_note
 .done:
-    jmp kretm_si
+    ret
 .lpt:                           ; --- the Covox row (SPEC.md 34.14) ---------
     mov ax, cx                  ; on a PORT radio: that port, if it answered.
     sub ax, CPS_LX0 - 2         ; On the label: the port already chosen, or
@@ -6742,7 +7644,7 @@ cp_snd_click:
     inc bl
     cmp bl, CPS_NROW + 3
     jb .first
-    jmp short .done             ; (cp_snd_rowok passed, so one answered)
+    ret                         ; (cp_snd_rowok passed, so one answered)
 
 %ifdef OS88_DRIVERS             ; THE DRIVERS PAGE'S BODIES are kern_big's alone:
                                 ; kern_small loads no driver and cp_items has no
@@ -6904,7 +7806,8 @@ cp_pval:
 ; -----------------------------------------------------------------------------
 ; cp_port_click - a press inside the Ports view. CX/DX = pane-relative
 ;
-; JUMPED TO from cp_drv_click, and it ends on that routine's kentm_si bank.
+; JUMPED TO from cp_drv_click, and it returns for it - neither banks
+; anything, cp_item_click's bank being the page's (driver size pass 2).
 ;
 ; An arrow cell is a SELECTING site, the Floppy box's species (cp_ctl id 0):
 ; it steps on the PRESS, the way a scroll arrow does. At the end of its list
@@ -6949,8 +7852,8 @@ cp_port_click:
     mov [si], al
     call cp_wdset               ; remembered on close (SPEC.md 31.8)
     call cp_pval
-.done:
-    jmp kretm_si
+.done:                          ; NO BANK: cp_drv_click's caller's
+    ret                         ; (cp_item_click) is the page's
 
 ; The pins each row steps through, in order. Network: the NE1000/NE2000
 ; jumper set, Auto first. MIDI: the MPU-401's usual bases, then Off - which
@@ -6997,7 +7900,7 @@ cp_port_paint:
     dw cp_s_fcap, CP_PMX, CPP_CAPY
     call cp_lbl
     dw cp_s_pnote, CP_PMX, CPP_CAPY + 10
-    jmp kretm_si
+    ret
 
 ; -----------------------------------------------------------------------------
 ; cp_drv_paint - the page: heading, a checkbox row per driver, one caption
@@ -7011,11 +7914,9 @@ cp_port_paint:
 ; the click all read one word, so they cannot disagree.
 ; -----------------------------------------------------------------------------
 cp_drv_paint:
-    call kentm_si                ; KENT: push ax..si
     call cp_drv_pbtn            ; the heading row's Ports / Back (31.15)
     cmp byte [cp_dview], 0
-    jne cp_port_paint           ; ...and the view, in place of the list: it
-                                ; ends on this routine's bank
+    jne cp_port_paint           ; ...and the view, in place of the list
 
 
     call cp_drv_mempar              ; ...and one bit for the whole page before
@@ -7063,13 +7964,18 @@ cp_drv_paint:
     call cp_drv_end
     cmp bl, al
     jb .row
-    call cp_drv_arrows              ; ...and the two that move the window
-    call cp_drv_boxes               ; every checkbox, from the live state.
+    xor al, al                      ; ...and the two that move the window: the
+    call cp_drv_arrowx              ; UP arrow, at the top of the column...
+    mov al, 1
+    call cp_drv_arrowx              ; ...and the DOWN one (cp_drv_arrows'
+                                    ; body, written at its one caller; its
+                                    ; closing black pen was cp_drv_box1's
+                                    ; first act anyway - driver size pass 2)
+    jmp cp_drv_boxes                ; every checkbox, from the live state.
                                     ; NO save caption: a failed write is said
                                     ; as a toast at the moment it fails
                                     ; (SPEC.md 59.6), so this page has nothing
                                     ; left to report from a previous session
-    jmp kretm_si
 %endif ; OS88_DRIVERS
 
 ; -----------------------------------------------------------------------------
@@ -7205,7 +8111,6 @@ cp_drv_end:
 ; one per row for exactly that reason.
 ; -----------------------------------------------------------------------------
 cp_drv_mempar:
-    call kentm_si                ; KENT: push ax..si
     mov word [cp_dmnw], 0x0100  ; and [cp_dmdg] = 1: a one-digit figure at the
                                 ; very least (adjacent in cp_sbuf's tail)
     xor bx, bx
@@ -7269,7 +8174,9 @@ cp_drv_mempar:
     sbb al, al                  ; 0xFF when it fits...
     neg al                      ; ...and so 1, else 0
     mov [cp_dmpar], al
-    jmp kretm_si
+    ret                         ; NO BANK: its one caller is cp_drv_paint, a
+                                ; page proc, which reads only DI/BP after it
+                                ; (driver size pass 2)
 
 ; -----------------------------------------------------------------------------
 ; cp_drv_memstr - one drv_memk word as text (module internal)
@@ -7496,9 +8403,8 @@ cp_drv_ctl1:
 %endif
 
 ; -----------------------------------------------------------------------------
-; cp_drv_arrows - the two that move the window over drv_tab (SPEC.md 31.1.1)
-; in:  DI = pane left, BP = pane top; gfx lock held
-; out: nothing (all registers preserved; leaves [gfx_color] = CBLACK)
+; THE TWO ARROWS that move the window over drv_tab (SPEC.md 31.1.1) - drawn
+; by cp_drv_paint, one cp_drv_arrowx each (they were cp_drv_arrows):
 ;
 ; GREYED AT THE ENDS, and that is SPEC.md 47 rule 3's `grey a FACT`: at the
 ; top of the list there is nothing above, which the panel knows for certain
@@ -7507,15 +8413,6 @@ cp_drv_ctl1:
 ; 1bpp adapter the arrow dithers instead of coming out solid black and
 ; identical to a live one.
 ; -----------------------------------------------------------------------------
-cp_drv_arrows:
-    call kentm_si
-    mov al, 0                       ; the UP arrow, at the top of the column
-    call cp_drv_arrowx
-    mov al, 1                       ; ...and the DOWN one
-    call cp_drv_arrowx
-    call cp_black
-    jmp kretm_si
-
 ; --- cp_drv_arrowx - one arrow, greyed or not by its own end stop -----------
 ; in:  AL = 0 up / 1 down, DI/BP = pane origin; gfx lock held
 ; out: nothing (all registers preserved)
@@ -7780,8 +8677,6 @@ cp_drv_pane:
 ; inside a click handler - is not one the window manager offers.
 ; -----------------------------------------------------------------------------
 cp_drv_click:
-    call kentm_si
-
     cmp dx, CPD_PBY2            ; --- the heading row's button (SPEC.md
     jg .nopb                    ; 31.15). Off it, the press goes on down: the
     cmp dx, CPD_PBY1            ; up arrow's band reaches into this row
@@ -7794,12 +8689,11 @@ cp_drv_click:
     call cp_ctl                 ; release (SPEC.md 13.8.3)
     jc .donej
     xor byte [cp_dview], 1      ; the list <-> the Ports view
-    call cp_drv_pane            ; ...and the whole pane: it is another view
-    jmp short .donej
+    jmp cp_drv_pane             ; ...and the whole pane: it is another view
 .nopb:
     cmp byte [cp_dview], 0
     je .list
-    jmp cp_port_click           ; the view's own arrows, ending on this bank
+    jmp cp_port_click           ; the view's own arrows
 .list:
 
     cmp cx, CP_DSX1             ; ...THE ARROWS FIRST, because they share the
@@ -7811,7 +8705,9 @@ cp_drv_click:
     cmp dx, CP_DBYN - CP_DSAH
     jae .down
 .donej:                         ; ...and the three refusals below: an 8086 has
-    jmp .done                   ; between the two: there is no track to click
+    ret                         ; between the two: there is no track to click.
+                                ; NO BANK: cp_item_click's is the page's
+                                ; (driver size pass 2)
 .up:
     xor al, al                  ; ...in cp_drv_arrow1's own 0 = up / 1 = down,
     jmp short .arrow            ; so the refusal below and the greying are one
@@ -7838,8 +8734,7 @@ cp_drv_click:
     shl al, 1                   ; 0 up / 1 down -> -1 / +1
     dec ax
     add [cp_dtop], al
-    call cp_drv_pane            ; the whole pane: every row moved
-    jmp .done
+    jmp cp_drv_pane             ; the whole pane: every row moved
 
 .rows:
     mov ax, dx                  ; which band, by division rather than by a
@@ -7863,11 +8758,10 @@ cp_drv_click:
 
     call cp_drv_tog             ; the row's state change (below)
     push di                     ; a driver that came up or went down may own
-    push bp                     ; a PAGE, so the item list changed too and
-    sub di, CP_RX               ; not just this pane (SPEC.md 31.9). cp_list
-    call cp_list                ; wants the CONTENT origin, one pane back
-    pop bp
-    pop di
+    sub di, CP_RX               ; a PAGE, so the item list changed too and
+    call cp_list                ; not just this pane (SPEC.md 31.9). cp_list
+    pop di                      ; wants the CONTENT origin, one pane back -
+                                ; and keeps BP (its own bank, or cp_wlist's)
 .redraw:                        ; AL is still the clicked row - drv_load,
                                 ; drv_unload, drv_row and cp_list all preserve
                                 ; AX - and one row is all that changed: a load
@@ -7880,7 +8774,7 @@ cp_drv_click:
     call cp_drv_box1
     call cp_drv_line1
 .done:
-    jmp kretm_si
+    ret
 
 ; -----------------------------------------------------------------------------
 ; cp_drv_tog / cp_drv_off / cp_drv_on - one drv_tab row's state change, with
@@ -7934,7 +8828,9 @@ cp_drv_ans:
 ; -----------------------------------------------------------------------------
 ; cp_drv_line1 - redraw the reason under one driver row
 ; in:  AL = row index, DI = pane left, BP = pane top; gfx lock held
-; out: nothing (all registers preserved; leaves [gfx_color] = CBLACK)
+; out: nothing; DI and BP kept, AX..SI NOT (driver size pass 2): every caller
+;      is a page proc, whose bank is cp_item_paint's or cp_item_click's, or
+;      cp_tick_x, which banks for itself, and none reads them after; leaves [gfx_color] = CBLACK
 ;
 ; The strings differ in length, so the line is erased before it is drawn - the
 ; cpf_buf_cap idiom - and the erase is where this page's one drawing bug
@@ -7950,7 +8846,6 @@ cp_drv_ans:
 ; both painters walked all of drv_tab, the untouched row's too.
 ; -----------------------------------------------------------------------------
 cp_drv_line1:
-    call kentm_si                ; KENT: push ax..si
     call cp_drvrow              ; AL survives both of these
     cmp word [bx+DRVR_FILE], 0
     je .out
@@ -7962,7 +8857,7 @@ cp_drv_line1:
     mov cx, CP_DSX1 - 1             ; ...and its tail stops short of the
     call cp_drv_linex               ; SCROLL ARROWS on the right, which share
 .out:                               ; the row's scan lines too: a clear to the
-    jmp kretm_si                    ; pane's edge wiped a band through the
+    ret                             ; pane's edge wiped a band through the
                                     ; down arrow, and the click path does not
                                     ; redraw the arrows (the longest reason,
                                     ; drv_e2's 22 cells from CP_PLX, ends at
@@ -8104,6 +8999,9 @@ cp_items:
 %ifdef OS88_THEME
     CPITEM cp_s_thm,   cp_thm_paint,   cp_thm_click,   cp_thm_ctls
 %endif
+%ifdef KERN_BIG                 ; SPEC.md 136.8: no wallpaper on kern_small
+    CPITEM cp_s_wal,   cp_wal_paint,   cp_wal_click,   cp_wal_ctls
+%endif
 %ifdef DOCK_OPT
     CPITEM cp_s_dock,  cp_dock_paint,  cp_dock_click,  cp_dock_ctls ; 31.13
 %endif
@@ -8133,19 +9031,27 @@ CP_ITEMS  equ (cp_items_end - cp_items) / CP_ISTRIDE
 
 ; The list names. Each is ALSO its page's heading, which cp_item_paint draws
 ; before it dispatches (SPEC.md 31.9) - so one string, one reader, and it
-; lives in the image beside its only reader. 'Sound' is here a SECOND time:
-; driver.inc's DRV_TITLES carries the copy drv_tab's row names (drvt_sound,
-; in this same image since kernel size pass 14), and a string in an image may
-; be copied rather than shared (SPEC.md 2.8.6).
+; lives in the image beside its only reader. 'Sound' and 'Display' are
+; driver.inc's DRV_TITLES strings where this image carries that block (the
+; Sound row, the VESA row's tail): the block is in this image beside the
+; Drivers page since kernel size pass 14, so one copy serves both readers.
 CPS cp_s_sched, 'Scheduler'
 CPS cp_s_time,  'Date/Time'
 %ifdef OS88_DRIVERS
 CPS cp_s_drv,   'Drivers'
 CPS cp_s_fdd,   'Floppy'
 %endif
+%ifdef VID_EXT                  ; 'Display' is the VESA row's title's TAIL,
+cp_s_vid    equ drvt_vesa + 5   ; 'VESA Display' (DRV_TITLES, driver.inc - in
+%else                           ; this image too): one copy (driver size pass 2)
 CPS cp_s_vid,   'Display'
+%endif
 CPS cp_s_key,   'Keyboard'
+%ifdef OS88_DRIVERS             ; ...and 'Sound' IS that block's Sound row,
+cp_s_snd    equ drvt_sound      ; in this same image since kernel size pass 14
+%else                           ; (driver size pass 2)
 CPS cp_s_snd,   'Sound'
+%endif
 %ifdef OS88_THEME
 CPS cp_s_thm,   'Theme'
 %endif
@@ -8159,7 +9065,8 @@ cp_s_gone:  db 0                ; the empty string: what a vanished driver's
 CPS cp_s_tbrt,  'Bright'
 CPS cp_s_tdrk,  'Dark'
 %ifdef KERN_BIG
-CPS cp_s_tclr,  'Color'         ; ...and the third, VGA's alone (SPEC.md 76.12)
+cp_s_tclr   equ cp_s_vfc + 6    ; ...and the third, VGA's alone (SPEC.md
+                                ; 76.12): 'Color', Force Color's tail, below
 CPS cp_s_twin,  'Windows'       ; ...and the fourth (SPEC.md 76.14)
 TOASTSTR cp_s_tnowin, 'WIN95.DRV not loaded' ; ...and its refusal (76.14.1),
                                 ; a TOAST, so TOASTSTR's bound (24) and not
@@ -8228,8 +9135,32 @@ cp_vvesa_buf: db 'Vesa '         ; ...and the FIFTH is COMPOSED (SPEC.md 120.6):
 cp_vidnam:  dw cp_s_vvga, cp_s_vherc, cp_s_vcga, cp_s_vega
 %endif
 CPS cp_s_vact,  'Set Primary'
+
+; RGBI order for lookup; each record names the next choice. White, green
+; and amber are adjacent so the common phosphor colours are one click apart.
+cp_inktab:  dw 0, cp_ink_navy, cp_ink_pine, cp_ink_teal, cp_ink_maroon
+            dw cp_ink_purple, cp_ink_amber, cp_ink_silver, cp_ink_grey
+            dw cp_ink_blue, cp_ink_green, cp_ink_aqua, cp_ink_red
+            dw cp_ink_pink, cp_ink_yellow, cp_ink_white
+cp_ink_white:   db 10, 'Ink: White', 0
+cp_ink_green:   db  6, 'Ink: Green', 0
+cp_ink_amber:   db  1, 'Ink: Amber', 0
+cp_ink_navy:    db  2, 'Ink: Navy', 0
+cp_ink_pine:    db  3, 'Ink: Pine', 0
+cp_ink_teal:    db  4, 'Ink: Teal', 0
+cp_ink_maroon:  db  5, 'Ink: Maroon', 0
+cp_ink_purple:  db  7, 'Ink: Purple', 0
+cp_ink_silver:  db  8, 'Ink: Silver', 0
+cp_ink_grey:    db  9, 'Ink: Grey', 0
+cp_ink_blue:    db 11, 'Ink: Blue', 0
+cp_ink_aqua:    db 12, 'Ink: Aqua', 0
+cp_ink_red:     db 13, 'Ink: Red', 0
+cp_ink_pink:    db 14, 'Ink: Pink', 0
+cp_ink_yellow:  db 15, 'Ink: Yellow', 0
 %ifdef KERN_BIG
-CPS cp_s_vfc,   'Force Color'   ; SPEC.md 31.10.4
+CPS cp_s_vfc,   'Force Color'   ; SPEC.md 31.10.4 - and its last five
+                                ; letters are the Theme page's 'Color' row
+                                ; (cp_s_tclr), one copy (driver size pass 2)
 %endif
 ; The Display caption, inside the pane's 27-character limit. It is ONE string
 ; and the page's only constant line: it says what the button does, on every
@@ -8243,6 +9174,8 @@ CPS cp_s_vfc,   'Force Color'   ; SPEC.md 31.10.4
 CPS cp_s_vcap,  'Switches now, and is kept'
 
 %ifdef KERN_BIG
+CPS cp_s_p150,  '50 Hz'
+CPS cp_s_p160,  '60 Hz (PC1)'
 CPS cp_s_vdesk, 'Desktop Extension Mode:'
 CPV_DESKN   equ $ - cp_s_vdesk - 1   ; ...measured rather than counted, so the
                                      ; guard below cannot go stale behind an
@@ -8255,7 +9188,11 @@ CPV_DESKN   equ $ - cp_s_vdesk - 1   ; ...measured rather than counted, so the
 %error "ctrl: the Display page's desktop label runs past the pane (31.10.3)"
 %endif
 CPS cp_s_vsing, 'Single'
+%ifdef DOCK_OPT
+cp_s_vrgt   equ cp_s_kright     ; the Dock page's 'Right' (driver size pass 2)
+%else
 CPS cp_s_vrgt,  'Right'
+%endif
 CPS cp_s_vblw,  'Below'
 cp_vmodnam: dw cp_s_vsing, cp_s_vrgt, cp_s_vblw
 %endif
@@ -8281,11 +9218,14 @@ CPS cp_s_trt1,  'AT 70h'                        ; whole. Here the prefix is
 CPS cp_s_trt2,  '58167 2C0h'                    ; drawn once and the rung's
 CPS cp_s_trt3,  '5C01 2C0h'                     ; name after it
 CPS cp_s_trt4,  'BIOS'
+CPS cp_s_trt5,  '58167 2C0/1'                   ; CLK_T_NSX: the latched card
+CPS cp_s_trt6,  '5C15 2C0/1'                    ; CLK_T_RPX: its Ricoh twin
 %else
 CPS cp_s_tnrt,  'Hardware clock: none'
 %endif
 %ifdef OS88_RTC
 cp_rtcnam:  dw cp_s_tnrt, cp_s_trt1, cp_s_trt2, cp_s_trt3, cp_s_trt4
+            dw cp_s_trt5, cp_s_trt6
 %endif
 CPS cp_s_t12,   '12-hour clock'         ; option row 0 label
 CPS cp_s_tsec,  'Seconds in menu bar'   ; option row 1 label
@@ -8554,12 +9494,9 @@ cpf_cp_tick:
 ; it is a resident body - and its own far entry since kernel size pass 20
 ; (cp_tick_due_x, above). cp_drv_gone was the second of a pair here and its
 ; far entry had no caller - the body is `.cold` and so is drv_release, its
-; only caller, which reaches it near. cp_open_x keeps a thunk where drv_notice
-; near-calls it too (OS88_DRIVERS); on kern_small the body is the far entry
-%ifdef OS88_DRIVERS
-cpf_cp_open:           call cp_open_x
-                    retf
-%endif
+; only caller, which reaches it near. cp_open_x is its own far entry on every
+; kernel: drv_notice_x, the one near caller (OS88_DRIVERS), pushes CS for the
+; `retf` (kernel size pass 21, -3: the thunk that was here)
 
 ; -----------------------------------------------------------------------------
 ; cp_open_x - open the Control Panel, or say why not (SPEC.md 2.8.4)
@@ -8578,20 +9515,20 @@ cpf_cp_open:           call cp_open_x
 ; stays loaded from here until cp_flush_close - so every other cp thunk finds
 ; the image already there and its mod_need is six compares.
 ; -----------------------------------------------------------------------------
-%ifndef OS88_DRIVERS
-cpf_cp_open:                    ; (FAR: its one caller is the slot - kernel
-%endif                          ; size pass 20, -4 on kern_small)
-cp_open_x:
+cpf_cp_open:                    ; (FAR: the slot's, and drv_notice_x's through
+cp_open_x:                      ; COLDCALL - kernel size passes 20 and 21)
     push ax                     ; the bank is the BODY's, not the load's:
     call cp_open_need           ; cpf_need banks AX itself, but `mov al,
-    jc .failed                  ; KIND_CTRL` below and `mov al, 1` at .no do not
-%ifdef KERN_BIG
+%ifdef KERN_BIG                 ; KIND_CTRL` below and `mov al, 1` at .no do not
+    jc .out                     ; cp_open_need's CF = 1 is the answer as it is
     mov ah, CPG_OPEN            ; THE IMAGE OPENS IT (SPEC.md 135.2): the face
     call far [CPFP + CPE_GATE*4] ; chosen, cp_tpl's size, KD_INIT's work, and
-    jmp short .out              ; then the app_launch and its beep below, as
-                                ; cpg_open - which is what keeps this ten
-                                ; bytes of .cold, as it was (kern_emu's rung)
+                                ; then the app_launch and its beep below, as
+                                ; cpg_open - its CF the answer, straight into
+                                ; the epilogue (kernel size pass 21, -3: the
+                                ; `jmp short .out` and the `stc` it skipped)
 %else
+    jc .failed
     mov al, KIND_CTRL
     KDOOR app_launch
     jnc .out                    ; the panel itself refused - no instance slot,
@@ -8602,16 +9539,12 @@ cp_open_x:
                                 ; what every one of these call sites did with
                                 ; a CF=1 from app_launch before cp_open owned
                                 ; the decision
-%endif
 .failed:
     stc
+%endif
 .out:
     pop ax                      ; (POP keeps CF: one epilogue for all three)
-%ifdef OS88_DRIVERS
-    ret
-%else
     retf
-%endif
 
 cp_open_need:
     call cpf_need

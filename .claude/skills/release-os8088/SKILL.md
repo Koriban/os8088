@@ -49,7 +49,9 @@ a program that broke goes there and on the WIN16 Spotlight page,
 **Every release also brings the site's Docs section up to the build** (step
 4d): `/docs/`'s disk guide, memory model and source-checked articles quote one
 source commit, and a release that ships new disks under last release's Docs is
-a guide describing software nobody can download any more.
+a guide describing software nobody can download any more. **When a disk
+changed, the disk guide moves with it**: its inventory, and the manuals and
+file entries `tools/guide/` holds for every new or changed file.
 
 **Every release ends with a shareable PDF** (step 6b): the release page and
 any Spotlight page as one white-background document with a screenshot of
@@ -200,6 +202,14 @@ Count to 40 including the `* `; a longer line is cut at 40 on the glass, and
 a fifth line is never shown (`make nettree` warns on both). Ask the user for
 the points if the changes since the last release do not make them obvious.
 
+Before building, review the installer alongside the version stamp. Compare
+changes to the release archive inventory (`mkzip.py`'s `ITEMS` and `DEST`)
+and shipped drivers since the preceding release with the source choices,
+driver page and package instructions in `apps/install/`. Update the prompts,
+`tools/guide/manuals/INSTALL_O88.md` and the archive README wherever a disk,
+driver, package source or installation step changed. Include those edits in
+the release preparation PR. Record which editions and disk names you checked.
+
 **Then land it on `origin/main` through a short pull request, before step 2
 builds anything.** Never commit it straight onto `main`: the build number is
 the commit count (SPEC.md 14.2), so a local commit gives the release kernel
@@ -214,11 +224,11 @@ cd "$OS_REPO"
 git switch main && git pull --ff-only
 git switch -c "release/$VERSION-version"
 $EDITOR apps/install/OS88VER.TXT        # line 1 = the date, then what is new
-python3 tools/guidelock.py stamp INSTALL_O88 --why "apps/install changed only \
-  in OS88VER.TXT (release YYYYMMDD's date and what-is-new lines); the page \
-  quotes neither, so it stands unchanged"
-git commit -m "Release YYYYMMDD: version file" apps/install/OS88VER.TXT \
-  tools/guide/manuals.lock.json
+# Apply and stage any installer, manual or inventory edits identified above.
+python3 tools/guidelock.py stamp INSTALL_O88 --why "<what you checked or updated for this release>"
+git add apps/install/OS88VER.TXT tools/guide/manuals.lock.json
+git diff --cached --stat
+git commit -m "Prepare INSTALL for release YYYYMMDD"
 git push -u origin "release/$VERSION-version"
 gh pr create --title "Release YYYYMMDD: version file" \
   --body "The release stamp INSTALL checks (SPEC.md 117.10.1)."
@@ -258,11 +268,20 @@ ls -l build/os8088.img build/os8088-120.img build/os8088-720.img \
       build/arcrelmega.img build/arcrelmega120.img
 ```
 
-All thirty-two must exist -- step 3a refuses to pack without them. **`make mega`
-is not optional either** (the owner's, 2026-11-07: kern_mega ships): its ten
+The files listed above must exist -- step 3a refuses to pack without them. **`make mega`
+is not optional either** (the owner's, 2026-11-07: kern_mega ships): its
 disks go in `1440K/286-PLUS/` and `1200K/286-PLUS/`, and `mkzip.py` refuses a
 kern_mega system disk older than `build/megak/kernel.sys`, or that kernel
 older than `build/kernel.sys` - so it runs after `make`.
+
+Build the dedicated installer media with `make setup-media`. Run it again after
+building optional software disks so each Setup catalog matches the final archive. The release
+zip carries `SETUP360.IMG`, `SETUP720.IMG`, `SETUP120.IMG` and `SETUP144.IMG`
+in their real-mode size folders, and the latter two also under `286-PLUS/`.
+The main archive also carries `LIVE/SETUPUSB.IMG` and `LIVE/SETUP.ISO`,
+with the protected-mode versions in `LIVE/286-PLUS/`. Check all ten entries
+in the unpacked zip in step 3a. Scan the unpacked archive with Imager and
+verify each image is offered with its intended edition and medium.
 
 **And the published tree** INSTALL upgrades from (SPEC.md 117.10.2):
 
@@ -358,6 +377,8 @@ make pagedeskdisk                     # pagedesk*.img -- PageDesk and its eight
 make breadxtdisk byteopolydisk        # breadxt*.img, byteopoly*.img
 make 2basicdisk boratypedisk          # 2basic*.img, boratype*.img -- 2BASIC
                                       # and Borat Teaches Typing
+make xmastreedisk                     # xmastree*.img -- Christmas Tree
+                                      # Decorator, eight disks, PROGRAMS/XMASTREE
 make apple2rom && make apple2disk     # apple2*.img -- apple2rom fetches the
                                       # ROM once; `make clean` spares it
 make live                             # os8088-usb.img + os8088.iso -- the live
@@ -390,6 +411,14 @@ refuse every other, so `mkzip.py` refuses one older than `build/kernel.sys`
 rather than releasing a companion from another tree -- and every commit moves
 the kernel, its build number being the commit count (SPEC.md 14.2).
 
+**Then the disks the Docs disk guide lists that no zip carries**, so step 4d
+can move the guide to this build:
+
+```bash
+make debugdisks arcaderel                # debug-*.img, arcrel*.img
+make realdmgdisk redlinedisk loomdisk    # see below
+```
+
 **Three one-program disks are built and NOT released**: `realdmgdisk`,
 `redlinedisk` and `loomdisk`, and of `pixeldisk` only the 1.44MB disk is.
 Their programs ride the main disks -- RealDMG on the 360KB emulators disk and
@@ -397,15 +426,17 @@ the second 720KB software disk, REDLINE on the system disks and the
 utilities disk, PiXEL on the software disks with its gallery's five-picture
 selection on the second 720KB disk and the everything sets (the whole
 gallery on the live media and the VGA and CGA video disks) -- and LOOM is on
-the Weave disk; Word's 360KB disk is left out the same way. Build them only
-when step 4d's Docs disk guide still lists them, since it refuses an
-inventory with a listed image missing.
+the Weave disk; Word's 360KB disk is left out the same way. The Docs disk
+guide still lists them, and step 4d refuses an inventory with a listed image
+missing, so build them.
 
-Offer these, do not assume them. If `tools/setup-cc.sh` cannot run -- no
-network, no host toolchain -- **release the eighteen and say which on-demand targets
-were skipped**, and know that step 4d then cannot refresh the Docs disk guide,
-which reads every image it lists or none; they are a convenience, and a release that waits on one is a
-release that does not happen. `mkzip.py` prints the ones it did not find, so
+Build every on-demand target by default: step 4d needs every image the guide
+lists. If `tools/setup-cc.sh` cannot run -- no network, no host toolchain --
+**ask the user** whether to release without the targets that need it. If
+they agree, release what was built and say which on-demand targets were
+skipped. Step 4d then cannot refresh the Docs disk guide, which reads every
+image it lists or none, so the PR body says the guide stayed on the
+previous snapshot. `mkzip.py` prints the ones it did not find, so
 that list is generated rather than remembered. Boot any that were built in step
 3 like any other image (they go in B:, `make test TESTAPPS=build/word.img`).
 
@@ -442,6 +473,24 @@ menu bar across the top with the chip glyph, then Locator, File and Builtins;
 a Disk A and a Disk B icon down the right-hand side; the mouse pointer.
 If the screen is blank or garbled, stop -- do not publish. Delete the two
 scratch files afterwards; `build/` is gitignored, but leave it tidy.
+
+When installer text, type or art changes, check the longest labels on a 200-line
+CGA page and on a color display. Verify the detected hardware, startup choices
+and default button remain readable, and both compact and full artwork packs
+fit their release floppies.
+
+Boot each Setup image and verify that its first installer screen fills the
+viewport without a title bar, desktop controls or window opening animation. For
+each kernel edition, use a disposable hard disk, select a partition and
+check the format summary before confirming. Use the matching apps disk,
+review driver detection, and check the network option with and without a
+supported card. Boot the resulting hard disk with the floppies removed.
+Record the source filenames, installer version, result and adapter in the
+release evidence. Repeat the layout check on a monochrome or CGA screen
+when installer copy or graphics changed. For USB and CD, boot with a second
+disposable hard disk and verify that the installer medium cannot be targeted.
+Check the installed system and apps, compare the source image after the
+copy, and boot the target with the installation media disconnected.
 
 **Then boot the emulator disk** -- `emu.img` with `apps.img`, the README's own
 QEMU line with no mouse on it:
@@ -992,14 +1041,26 @@ cannot follow one, and a redirect there is a Wire that says
 `/docs/` (`$WEB_REPO/site/docs.html`) is source-backed, and every part of it
 names the OS commit it was read from. Bring it to the release commit in the
 same PR; a Docs section one release behind is wrong in ways no build check
-catches. It has three kinds of content, and `docsync.py` treats each the way
-it can honestly be treated:
+catches.
+
+**When any disk changed, the disk guide moves to this build in this PR.**
+The guide (`/docs/#disk-guide`) is where a reader looks up what is on each
+floppy and what each file is. A new driver, a new program or a new disk
+that reaches the download but not the guide is a file nobody can look up.
+`docsync.py`'s report says `N images read, M with changes`; when M is not
+zero, the inventory, the manuals and the entries all move. Leaving the guide
+on the previous snapshot is not a choice to make alone. Build what it lists
+(step 2 names every target), and ask the user only if a toolchain cannot run.
+
+The Docs section has four kinds of content, and `docsync.py` treats each the
+way it can honestly be treated:
 
 | content | where | how it moves |
 |---|---|---|
 | the **disk guide's inventory** -- every path, size, attribute, free-cluster count and embedded README on every image | `public/guide/disk-guide.json` | **measured**: the web repo's `tools/sync_disk_guide.py --write`, then `--check`, reading `$OS_REPO/build/` |
 | the **memory model's kernel figures** | `public/js/memory-map.js`'s `builds` | **measured**: `tools/kernsize.py --json --strict` on kern_big and kern_small |
 | captions quoting the snapshot (`N images built from source commit X (build N)`, `Layout measured from source commit X`) | `site/docs.html` | moved with the measurement |
+| the guide's **manuals and file entries**, written in this repo as `tools/guide/manuals/*.md` and `tools/guide/entries.toml` | `disk-guide.json` `manuals`, `entries` | **carried**: added when new, replaced when the web holds an older OS version, and listed (never overwritten) when the web copy was edited by hand |
 | articles captioned **`Checked against source commit X`** (the Bootloader), and the guide's **manuals**, which link their sources at a pinned commit | `site/docs.html`, `disk-guide.json` `manuals` | **bumped only when nothing they link to changed**; otherwise left on X and listed |
 | every other article -- Quick start, Supported Hardware, Storage, Networking, the developer guide | `site/docs.html` | **listed** with the commits since X that touched the files it links to |
 
@@ -1025,19 +1086,38 @@ The report is the work list; `--write` applies only the measured parts.
   with pinned links, has been reviewed, move its commit to the release commit
   by hand -- **never move one you did not read**, because that caption is the
   claim that someone did.
+- **Guide text carried from `tools/guide/`.** The report lists the manuals
+  and entries it will add or update. Read the new ones in the served guide.
+  Two lists need you:
+  - **DRIFT**: the web copy was edited by hand and the OS file was not. The
+    web copy stays. Carry the edit back into the OS file in an OS pull
+    request, so the next release carries it instead of listing it again.
+  - **CONFLICT**: both changed since the snapshot. Merge the web edit into
+    the OS file (`python3 tools/guidelock.py stamp KEY --why ...` after it),
+    then run `docsync.py --write --take KEY,...` to carry the merged text.
+  A manual naming a screenshot the web lacks is listed with its shot ids.
+  It renders as "Screenshot to come" until the shot is captured
+  (`tools/guide/capture/run.py`) and copied into `public/guide/shots/`.
 - **New files with no manual.** A new package, driver or folder on a disk
-  shows in the guide as a bare file until `disk-guide.json` gets a `manuals`
-  entry (keyed `NAME_EXT`) or an `entries` one. Write it in the voice of the
-  manuals beside it and the "Writing the copy" standard -- what it is, how to
-  start it, what it needs -- and take any screenshot it carries from a real
-  boot into `public/guide/shots/`, looked at, like a Spotlight shot.
-- **Release images the guide does not list** -- a new on-demand disk in
-  `mkzip.py`'s `ITEMS` -- need a `disks` entry (and a `sets`/`diskpages` one
-  if it starts a new set) before the next `--write` will read them.
+  shows in the guide as a bare file until it has a manual or an entry.
+  Write it in THIS repo, as `tools/guide/manuals/NAME_EXT.md` or a table in
+  `tools/guide/entries.toml` (`tools/guide/MANUALS.md` is the shape), in the
+  voice of the manuals beside it and the "Writing the copy" standard -- what
+  it is, how to start it, what it needs. The next `--write` carries it.
+  Writing it straight into `disk-guide.json` is DRIFT the next release has
+  to carry back. Take any screenshot it carries from a real boot into
+  `public/guide/shots/`, looked at, like a Spotlight shot.
+- **Release images the guide does not list** -- a new disk in `mkzip.py`'s
+  `ITEMS` -- need a `disks` entry before the next `--write` will read them.
+  Copy a sibling's entries (the same set's other sizes, or a disk of the same
+  kind), change `id`, `file`, `geo`, `set`, `role`, and empty `tree`; add the
+  set to `sets` (or the new disk ids to an existing set), and a `diskpages`
+  entry when it starts a new set. Then `--write` fills in the rest.
 - **Images the guide lists that are not built** make it refuse the inventory
   outright: the guide's caption says all of them came from one commit, so a
-  partial sync is a false caption. Build them, or leave the whole guide on its
-  previous snapshot and say so in the PR body and the report.
+  partial sync is a false caption. Build them; the report names each one.
+  Leave the guide on its previous snapshot only with the user's agreement,
+  and say so in the PR body and the report.
 - **Dead GitHub links** (an OS file an article links to that has gone) and
   image names the prose quotes that nothing builds any more.
 
@@ -1179,9 +1259,10 @@ in. A release PR that touches the images and the manifest but not the release
 log means step 4a was skipped.
 
 Say what step 4d did to the Docs section: the snapshot commit it moved from
-and to, the images whose inventory changed, the manuals and articles you
-revised (and any you left on the old commit, with why), and the files still
-without a manual. If the guide stayed on the previous snapshot because an image
+and to, the images whose inventory changed, the manuals and entries carried
+from `tools/guide/` (added and updated), the DRIFT and CONFLICT lists and
+what you did with each, the manuals and articles you revised (and any you
+left on the old commit, with why), and the files still without a manual. If the guide stayed on the previous snapshot because an image
 was not built, the PR body says that in its first lines.
 
 If step 4b produced a Spotlight page, say so in the PR body and give its path,
@@ -1417,6 +1498,9 @@ them in a status line is how they get lost.
 - **Never list a Windows program in the gallery that has not been tested
   and validated.** If it only opens its window or passes the import census,
   it is not ready, and each card says only what was checked.
+- **Never ship changed disks under last release's disk guide.** When step
+  4d's report shows an image with changes, the guide moves to this build in
+  the same PR, or the user agreed otherwise and the PR body says so.
 - **Never move a Docs "checked against" commit you did not check.** Step 4d's
   script moves only what it measured or what nothing touched; the rest is a
   person reading the commits it lists.

@@ -270,8 +270,11 @@ vid_probe_avail:
     ; ...and one adapter is not a CHOICE, so the Control Panel does not offer
     ; a page about it (SPEC.md 31.10.1). Here because this is the only routine
     ; that can answer the question and it answers it once - [vid_avail] is
-    ; fixed for the life of the machine, so both bytes below are written once.
+    ; fixed for the life of the machine, so both bytes below are written once
+    ; (kern_big's drv_boot_x un-hides the page on a PC1: SPEC.md 31.10.5).
     mov al, [vid_avail]
+    cmp al, VID_A_CGA           ; even one CGA has a choice of desktop ink
+    je .done
     dec al
     and al, [vid_avail]         ; x & (x-1) == 0: exactly one bit set
     jnz .done
@@ -500,11 +503,13 @@ section .text
 ; -----------------------------------------------------------------------------
 vid_reboot:
 %ifndef GFX_VGA
-    jmp near vid_text           ; no VGA: vid_text is the whole of it. NEAR on
-                                ; purpose (it would reach short): the odd byte
-                                ; keeps kern_small's hot routines at their
+    jmp vid_text                ; no VGA: vid_text is the whole of it. SHORT
+                                ; again (kernel size pass 21): its NEAR byte
+                                ; held kern_small's hot routines at their
                                 ; measured parity against vid_bk's -1 above
-                                ; (kernel size pass 18), and this runs once
+                                ; (pass 18), and goes with api_file_path's
+                                ; never-executed `nop` (kernel.asm), the
+                                ; other odd pad ahead of them - an even pair
 %else
     call vid_text                ; (without a VGA in the build the tail could
                                 ; never run - [vid_avail]'s VGA bit is never
@@ -1032,18 +1037,13 @@ section .text
 
     %2 cur_unlazy               ; 1. the cursor's save-under is the old
     call %1 %+ _blank           ; geometry's - and so is the tube we are
-%ifdef KERN_SMALL               ; walking away from, and so is every raise
- %ifnidn %1, bvs                ; (the boot's bvs is kern_big's alone: said
-    KSWN wm_su_drop_all         ; so os88ovlchk's B4, which keeps both arms
- %endif                         ; of a %ifdef, sees no `.boot3` near call
-%else                           ; to `.text`) in this image on kern_small
-    %2 wm_su_drop_all           ; (resident on kern_big: OSAPI_THM_SET's too)
+%ifnidn %1, bvs                 ; walking away from. No window exists on boot.
+ %ifdef KERN_SMALL
+    KSWN wm_su_drop_all
+ %else
+    %2 wm_su_drop_all           ; the live windows have old-adapter save-unders
+ %endif
 %endif
-                                ; cache (SPEC.md 39.14.8.1): wm_su_ck compares
-                                ; RECTS, and a window small enough to fit both
-                                ; geometries does not move while the pixels
-                                ; behind it change card, stride and possibly
-                                ; plane count
 
     mov [vid_kind], al          ; 2. republish the geometry
     call %1 %+ _equip           ; (this image's own: VSW_EQUIP)
@@ -1068,7 +1068,9 @@ section .text
                                 ; (SPEC.md 30.5.1)
 %endif
     call %3 %+ _rowcalc         ; 4. the two things vid_apply does not own
-    call %3 %+ _refit           ; (desk.inc's DESK_ROWCALC: this image's own)
+%ifnidn %1, bvs
+    call %3 %+ _refit           ; the live Control Panel switch re-fits open windows
+%endif                          ; the boot switch precedes the first window
 %ifdef KERN_BIG
     push ax                     ; ...and the THEME, which can be a fact about
     mov al, [thm_kind]          ; the adapter: SPEC.md 76.12's Color theme is
@@ -1582,11 +1584,19 @@ vid_ctx_act:
     push cx
     push si
     push di
-    push ds
     push es
-    KDATAR cx                   ; DS = ES = KERNEL_SEG: both ends are ours
-    mov ds, cx                  ; and the caller's ES is not (vid_ctx_pre,
-    mov es, cx                  ; written in: kernel size pass 15)
+    push ds                     ; ES = DS = KERNEL_SEG: both ends are ours
+    pop es                      ; and the caller's ES is not (vid_ctx_pre,
+                                ; written in: kernel size pass 15). DS IS
+                                ; ALREADY THE KERNEL'S - the `cmp al,
+                                ; [vid_cur]` above read through it, and every
+                                ; caller reads or writes kernel data through
+                                ; DS just before the call (the .pops note) -
+                                ; so DS is neither reloaded nor banked, and ES
+                                ; is DS's copy: KSEGR cx / mov ds, cx / mov
+                                ; es, cx and the push/pop ds were 9 bytes on
+                                ; kern_mega, 6 elsewhere (kernel size pass 22:
+                                ; -9 / -6)
     call vid_ctx_ptr            ; DI = the record (it reads no memory)
     mov cx, VID_CTX_W           ; (no `cld`: DF = 0 is SPEC.md 1's, and every
                                 ; ISR that draws clears it at its gate -
@@ -1644,11 +1654,11 @@ vid_ctx_act:
     mov [vid_rowmax], di
 .pops:
     pop es                      ; the pops are HERE, not above the origin
-    pop ds                      ; block: DS is KERNEL_SEG either way (every
-    pop di                      ; caller of this routine already has it, or
-    pop si                      ; the [vid_ox]/[vid_oy]/[vid_rowmax] stores
-    pop cx                      ; would never have worked), and vid_depth_set
-    pop ax                      ; uses no segment register and no SI
+    pop di                      ; block: DS is KERNEL_SEG either way (every
+    pop si                      ; caller of this routine already has it, or
+    pop cx                      ; the [vid_ox]/[vid_oy]/[vid_rowmax] stores
+    pop ax                      ; would never have worked), and vid_depth_set
+                                ; uses no segment register and no SI
 .out:
     ret
 %ifdef KERN_SMALL

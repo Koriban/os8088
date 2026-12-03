@@ -61,6 +61,8 @@ import os
 import struct
 import sys
 
+from t_image import SETUP_IMAGES, MEGA_SETUP_IMAGES
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 
@@ -123,10 +125,20 @@ IMAGES = {
     "debug-sound-720.img": (2, "os8088-720.img's shape"),
     "debug-sound-120.img": (2, "os8088-120.img's shape"),
     "debug-sound.img":     (2, "os8088.img's shape"),
+    # ...and the input debug disk (SPEC.md 127.5), the same shape again
+    "debug-input-360.img": (2, "os8088-360.img's shape"),
+    "debug-input-720.img": (2, "os8088-720.img's shape"),
+    "debug-input-120.img": (2, "os8088-120.img's shape"),
+    "debug-input.img":     (2, "os8088.img's shape"),
 }
 # ...whose kernel is build/smallk's, so its stage-2 read is priced off that
 # kernel's own packed layout and not the big one's
-SMALL = {"small360.img", "small720.img"}
+KERNEL_TREE = {"small360.img": "smallk", "small720.img": "smallk",
+               **dict.fromkeys(MEGA_SETUP_IMAGES, "megak")}
+for image, system in SETUP_IMAGES.items():
+    IMAGES[image] = IMAGES[system]
+for image in MEGA_SETUP_IMAGES:
+    IMAGES[image] = (2, "matches its protected-mode system floppy")
 
 
 def boot2_secs(sub=""):
@@ -320,7 +332,15 @@ STAGE2 = {
     "debug-sound-720.img": 10,
     "debug-sound-120.img": 7,
     "debug-sound.img": 6,
+    "debug-input-360.img": 10,
+    "debug-input-720.img": 10,
+    "debug-input-120.img": 7,
+    "debug-input.img": 6,
 }
+
+for image, system in SETUP_IMAGES.items():
+    STAGE2[image] = STAGE2[system]
+STAGE2.update({"megasetup.img": 8, "megasetup120.img": 9})
 
 
 def main():
@@ -342,10 +362,11 @@ def main():
     fail = []
     seen = []
     for img, (cap, why) in IMAGES.items():
-        sub = "smallk" if img in SMALL else ""
-        nsec = asked if asked is not None else boot2_secs(sub)
+        sub = KERNEL_TREE.get(img, "")
         path = os.path.join(ROOT, "build", img)
         if not os.path.exists(path):
+            if img in MEGA_SETUP_IMAGES:
+                continue
             # a FAILURE, not a skip: this row used to print "not built" and
             # pass, so a geometry nobody had built was a geometry whose
             # blob ratchet was never read at all
@@ -353,6 +374,7 @@ def main():
                         "this geometry (%s) cannot be read off a disk that "
                         "is not there" % (img, why))
             continue
+        nsec = asked if asked is not None else boot2_secs(sub)
         spt, r, (start, heads) = runs(path, nsec, blobseg(sub))
         seen.append(len(r))
         print("  %-16s SPT=%-2d  %d call(s) of %d for %d sectors: %s"
@@ -387,7 +409,7 @@ def main():
     for f in fail:
         print("FAIL: %s" % f)
     print("blobruns: %s" % ("FAILED" if fail else
-                            "the blob is %s int 13h call(s), 360/720/1.2/1.44/small360/small720"
+                            "stage 1 calls per tested image: %s"
                             % "/".join(str(n) for n in seen)))
     return 1 if fail else 0
 

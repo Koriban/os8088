@@ -557,6 +557,11 @@ class UI:
         if top is not None and top.i == w.i:
             return w
         pt, how = self._raise_point(w)
+        if (how == "dock tile" and geom.ARM == "big"
+                and self._byte("dock_side") == 0 and self._word("dock_thk") == 1):
+            self.mo.to(pt[0], self._word("vid_ph") - 1)
+            self._wait(lambda: self._byte("dock_up"), "the bottom Dock to open",
+                       limit)
         self.mo.click(pt[0], pt[1], settle=0)
         self._wait(lambda: (lambda f: f is not None and f.i == w.i)(self.front()),
                    "window %r to come to the front (clicked its %s at %r)"
@@ -580,7 +585,7 @@ class UI:
             over = z[z.index(w.i) + 1:]
             byslot = {o.i: o for o in self.windows()}
             above = [byslot[i] for i in over if i in byslot and byslot[i].visible]
-        y = w.y + geom.TITLE_H // 2
+        y = w.y + w.title_h // 2
         # ...between the two boxes, and stepped in 4s from the middle
         # outwards, so a bar that is only partly covered is still hit near
         # its centre where a stray pixel of a neighbour cannot matter.
@@ -706,9 +711,17 @@ class UI:
             span = w.w >= geom.word(self.m, "vid_w")
         except Exception:
             span = False
-        want = (geom.snapx(x, bool(w.flags & geom.WF_NOSNAP), span), y)
+        try:                        # ...and display 1's left edge snaps
+            vx1 = None              # like x = 0 (SPEC.md 11.94)
+            if self.m.read(self.m.sym("vid_ndisp"), 1)[0] > 1:
+                b = self.m.read(self.m.sym("vid_ctx") + geom.VID_CTX_SZ
+                                + geom.VID_CTX_VX, 2)
+                vx1 = b[0] | (b[1] << 8)
+        except Exception:
+            vx1 = None
+        want = (geom.snapx(x, bool(w.flags & geom.WF_NOSNAP), span, vx1), y)
         gx = w.x + w.w // 2
-        gy = w.y + geom.TITLE_H // 2
+        gy = w.y + w.title_h // 2
         self._grab(w, gx, gy)
         self.mo.to(gx + (x - w.x), gy + (y - w.y), l=True)
         # **THE OUTLINE HAS TO CATCH THE POINTER BEFORE THE RELEASE**, as an
@@ -933,8 +946,10 @@ class UI:
         The bar was two cells by then, x=199 was past the last title, and
         `menu_track` was refusing a press that really had arrived. Three
         fresh edges could not fix that and neither could ten more seconds:
-        the tell was `menu_cell` == `menu_nbar`, which is the MISS COUNTER
-        and not a resolved cell. `tests/hdboot.py` carries the whole account.
+        the tell was `menu_cell` == `menu_nbar`, which was the MISS COUNTER
+        and not a resolved cell (since kernel size pass 21 `menu_cell` is
+        written only when a cell is FOUND, so a miss leaves the previous
+        press's there instead). `tests/hdboot.py` carries the whole account.
 
         THE RETRY IS A RELEASE AND A SECOND PRESS, never a re-sent packet. A
         Microsoft packet carries the button's LEVEL, so re-sending says what
@@ -1051,7 +1066,7 @@ class UI:
     # =========================================================================
     # drives, folders and files (SPEC.md 19, 22, 26)
     # =========================================================================
-    def _fsblk(self, w):
+    def _fsblk(self, w, kind=None):
         """The linear address of a window's own KD_POOL state block, or None.
 
         window slot -> wm_owner -> instance -> I_SPTR, which is the route the
@@ -1065,6 +1080,8 @@ class UI:
         if inst == 0xFF:
             return None
         rec = self._S("inst_tab") + inst * geom.I_RECSZ
+        if kind is not None and self.m.read(rec + geom.I_KIND, 1)[0] != kind:
+            return None
         blk = _u16(self.m.read(rec + geom.I_SPTR, 2))
         return None if not blk else (geom.KERNEL_SEG << 4) + blk
 
@@ -1087,7 +1104,7 @@ class UI:
         instance -> I_SPTR, which is that kind's KD_POOL block (FS_SIZE
         wide for the Disk kind).
         """
-        base = self._fsblk(w)
+        base = self._fsblk(w, kind=geom.KIND_FILES)
         if base is None:
             return None
         b = self.m.read(base + geom.FS_CWD, geom.FS_MOK - geom.FS_CWD + 1)
@@ -1169,7 +1186,7 @@ class UI:
 
 
     def open_drive(self, letter="B", limit=T_WINDOW):
-        """Double-click drive `letter`'s desktop zone; answer its Disk window.
+        """Open the root by its desktop zone, or raise it if the zone is covered.
 
         BY LETTER, NEVER BY ORDINAL. A zone's position is its volume's place
         among the SHOWN ones, so a machine whose B: was retired by SPEC.md
@@ -1235,9 +1252,34 @@ class UI:
         # same hazard `raise_window` handles for title bars, one layer down,
         # and it is worth naming rather than timing out: rdmove met it with a
         # "Heap Compaction" window over the RAM disk's zone.
-        over = [w for w in self.windows()
-                if w.visible and w.covers(x, y)]
-        if over and not there():
+        wins = self.windows()
+        over = [w for w in wins if w.visible and w.covers(x, y)]
+        if over:
+            # The already-open root has its own title and dock tile. Raising
+            # it keeps other instances alive and never clicks through a window.
+            folders = []
+            for w in wins:
+                fs = self.fs_of(w)
+                if fs is not None and fs[0] == drv and fs[2]:
+                    if fs[1] == 0:
+                        return self.raise_window(w, limit=limit)
+                    folders.append(w)
+            if folders:
+                # The drive is open in a subfolder. Its normal parent entries
+                # lead to the root even when its own window covers the icon.
+                w = self.raise_window(folders[0], limit=limit)
+                seen = set()
+                fs = self.fs_of(w)
+                while fs is not None and fs[0] == drv and fs[2]:
+                    if fs[1] == 0:
+                        return w
+                    if fs[1] in seen:
+                        break
+                    seen.add(fs[1])
+                    w = self.open("..", expect="nav", win=w, limit=limit)
+                    fs = self.fs_of(w)
+                raise UIError("the parent links did not reach drive %s:'s root"
+                              % letter.upper())
             raise UIError(
                 "drive %s:'s desktop zone at (%d,%d) is COVERED by %r, so a "
                 "double-click there goes to that window and the drive cannot "
@@ -1428,6 +1470,26 @@ class UI:
             two identical frames a second apart and there are up to a dozen of
             these, which used to turn one navigation into half a minute. The
             word is what the answer is computed from anyway.
+
+            **AND A BUSY GUEST IS NOT AN END STOP EITHER.** The guest's
+            clock does not cover a UI task that has not TAKEN the key yet:
+            the folder a Disk window has just listed may post an ASSOC.DAT
+            flush (SPEC.md 54.7.6.1), which loads FORMAT.DRV off the boot
+            volume and writes this one - measured at 3.5-4.1 guest seconds
+            of frozen UI task after `open_drive` returned, on modkeep's B:
+            (util360 plus a CALC.O88 the disk's cache does not hold). The
+            first arrow then sat in the key ring past T_STEP, this answered
+            "end stop" with the view still at row 0, and the arrow landed
+            AFTER the click had been aimed: the view moved a row under the
+            double-click and FSCHECK.DRV was opened in CALC.O88's place
+            ("Load failed", LD_EBAD). An end stop is a guest that took the
+            key, finished with it and did not move - so when the budget runs
+            out with the UI still busy, wait for it to finish (`ui_done`,
+            which reads the key ring and the event queue) and ask again.
+            `lock=False`: the question is ui_task's, and a worker drawing on
+            its own clock (a Task Manager graph) holds the gfx lock without
+            the arrow being owed anything - with the lock in the test, every
+            end stop beside one would wait out the whole cap.
             """
             was = (self.scroll(win), sel())
             self.m.key(key)
@@ -1437,7 +1499,11 @@ class UI:
                     return True
                 spent = (self.m.status()["cycles"] - c0) / os88marty.GUEST_HZ
                 if spent >= T_STEP:
-                    return False
+                    if os88marty.ui_idle(self.m, False):
+                        return False
+                    os88marty.ui_done(self.m, "the UI task to take the "
+                                      "arrow key", cap=T_NAV, lock=False)
+                    return (self.scroll(win), sel()) != was
                 time.sleep(POLL)
 
         for _ in range(200):                # to the top first, so the walk
@@ -1464,7 +1530,7 @@ class UI:
     def row_xy(self, win, row):
         """The centre of visible row `row` in a Disk window (SPEC.md 22)."""
         return (win.x + 1 + FM_ROW_X,
-                win.y + geom.TITLE_H + 1 + geom.FM_ROW_Y0
+                win.y + win.title_h + 1 + geom.FM_ROW_Y0
                 + row * geom.FM_ROW_H + geom.FM_ROW_H // 2)
 
     def open(self, name, expect="auto", limit=None, win=None):
@@ -1639,7 +1705,7 @@ class UI:
         else:
             w = self.disk_window()
         for p in parts:
-            w = self.open(p, limit=limit)
+            w = self.open(p, limit=limit, win=w)
         return w
 
     # =========================================================================
@@ -1694,7 +1760,7 @@ class UI:
         CH_DRIVE (SPEC.md 38.3) - fm_rgt + 5, 20px apart, off the window."""
         w = win if win is not None else self.chooser()
         cx = w.x + 1
-        cy = w.y + geom.TITLE_H + 1
+        cy = w.y + w.title_h + 1
         rgt = cx + (w.w - 2 - geom.FM_CHCOLW) - 1
         return (rgt + 5 + geom.FM_BTN_W // 2,
                 cy + 2 + 20 * k + geom.FM_BTN_H // 2)
@@ -1828,7 +1894,46 @@ class UI:
         'Apple' here because that is what every script calls it, and the
         System menu answers to both.
         """
-        n = self._word("menu_nbar")
+        # ONE BAR, NOT TWO HALVES. [menu_nbar] and menu_bar[] are two reads
+        # of a RUNNING guest, and menu_relayout rewrites both: an nbar read
+        # before a raise's relayout over the cells written after it is a
+        # bar that never existed. The Disk window's 6 over the Calculator's
+        # 5 decodes as [... 'View', 'Calc', 'Calc'] - slot 5 is the Disk
+        # window's stale NAME cell, whose title points into menu_abstr and
+        # so reads the NEW name (tests/toastfpg.py, soak 20261126; stopped
+        # at menu_relayout and at the `stc` after it, that pair decodes to
+        # exactly that bar, and single-stepping the relayout between shows
+        # the guest itself only ever holding the old bar or a prefix of the
+        # new one).
+        #
+        # So the pair is read until two CONSECUTIVE reads agree. That is a
+        # proof, not a hope: menu_relayout writes [menu_nbar] = 1 and then
+        # each cell BEFORE the `inc` that counts it, and every cell once, so
+        # a relayout overlapping the first pair either moves nbar by the
+        # second (it only ever ends at its own count) or rewrote cells the
+        # second pair reads again. Two agreeing pairs are the guest's state
+        # at the instant between them - the old bar, the new one, or a
+        # prefix of the new one, never a mixture. Taken RUNNING, because
+        # menus() is called inside bp_trace blocks whose pump owns the
+        # stops, and by the kern_mega shims, which have no pause.
+        at_n, at_bar = self._S("menu_nbar"), self._S("menu_bar")
+
+        def pair():
+            n = _u16(self.m.read(at_n, 2))
+            return n, self.m.read(at_bar, max(n, 1) * geom.MB_ENTSZ)
+
+        box = {"p": pair()}
+
+        def agree(_):
+            cur = pair()
+            if cur == box["p"]:
+                return True
+            box["p"] = cur
+            return False
+        if not agree(None):             # the common case is one look more
+            os88marty.until(self.m, agree, "two reads of the menu bar to "
+                            "agree", poll=POLL, guest=T_MENU)
+        n, first = box["p"]
         size = max(n, 1) * geom.MB_ENTSZ
 
         def segs(raw):
@@ -1851,7 +1956,7 @@ class UI:
         # A package's menu strings are in ITS segment, which the compactor
         # moves - so the bar is read and then checked again with the
         # compactor idle, or taken off a paused guest (os88marty.table_snap).
-        raw = self.m.read(self._S("menu_bar"), size)
+        raw = first
         if not any(segs(raw)):          # the kernel's own menus only
             return take(self.m, raw)
         return os88marty.table_snap(self.m, self._S("menu_bar"), size, take,
@@ -1881,19 +1986,23 @@ class UI:
         return out
 
     def _bar_has(self, menu, item, limit=10.0):
-        """KERN_MEGA'S SHIMS ONLY (tools/os88megabochs.py, and
-        os88mega86box.py, whose 286 shows a Disk window on a 1.2MB A: before
-        its bar - tests/wimgtrip.py): wait, in GUEST seconds, for the bar to
-        carry `menu` -> `item` before menu_pick reads it once.
+        """Wait, in GUEST seconds, for the bar to carry `menu` -> `item`
+        before menu_pick reads it - on EVERY emulator.
 
         A package's window is VISIBLE - which is all `open`/`path` confirm -
-        before its entry proc has run OSAPI_MENU_SET, and between the two
-        the bar is the previous window's cells plus the new one's About
-        cell (`Calc` holding only `About Calc`). MartyPC runs the guest ~4x
-        faster than real time, so its launch is over before the next read;
-        Bochs runs it AT real time and a pick straight after a launch read
-        the half-built bar (tests/toastfpg.py). A name that never arrives
-        falls through to menu_pick's own refusal, which prints the bar."""
+        BEFORE the bar is its own: wm_show_b sets the visible bit, runs the
+        zoom (WM_ANIM), and only then reaches wm_front_b's menu_activate and
+        menu_relayout. Stopped at menu_relayout during a Calculator launch,
+        the front window is 'Calculator', visible, and the bar is still the
+        Disk window's [Apple, File, Edit, Nav, Disk, Locator]: a pick inside
+        that gap reads the PREVIOUS window's bar. This used to run on
+        kern_mega's shims only, on the reasoning that MartyPC's guest runs
+        ~4x real time "so its launch is over before the next read" - a claim
+        about HOST timing, and the soak of 2026-11-26 landed in the gap on
+        MartyPC too (tests/toastfpg.py; the `'Calc', 'Calc'` bar it printed
+        was menus() tearing its read across that same relayout, fixed
+        there). A name that never arrives falls through to menu_pick's own
+        refusal, which prints the bar."""
         if isinstance(menu, int) or isinstance(item, int):
             return
         mw, iw = menu.upper(), item.upper()
@@ -1942,9 +2051,7 @@ class UI:
         printed: `menu_hover` will not stop on one, so the drag would end
         parked on a neighbour and release there.
         """
-        if getattr(self.m, "bochs", False) or getattr(self.m, "box86",
-                                                      False):
-            self._bar_has(menu, item)
+        self._bar_has(menu, item)
         cells = self.menus()
         # AN INT IS A POSITION, a string is a name. Names are what a test
         # should say - they survive a menu gaining an item - but a row whose

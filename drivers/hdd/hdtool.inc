@@ -185,23 +185,13 @@ hd_tool_need:
     mov ax, [es:6]              ; the entry the dispatcher will call
     mov [hd_tent], ax
 
-    push cs                     ; HDT_INIT: WHO WE ARE - our own segment, not
-    pop dx                      ; [hd_tseg], which is the segment we have just
-    mov cx, DRV_ORG + PKG_DISP  ; ...and where OUR dispatcher is in it, which
-                                ; is not PKG_DISP when this image runs from
-                                ; the HMA: assembled at DRV_ORG = C000h there
-                                ; (SPEC.md 2.10.8), so it is C00Ch. A tool
-                                ; that assumed 000Ch called into the pool's
-                                ; next block down on its first service call -
-                                ; the Hard Disk page's freeze on a 286
-    mov bx, hd_svc              ; filled and is the tool's. Getting that wrong
-    mov al, HDT_INIT            ; is silent: the tool builds a far pointer to
-    call hd_tool_call           ; ITSELF, every service call lands on its own
-    jc .freefail                ; dispatcher with hd_svc's offset in BP, runs
-                                ; whatever is at that offset in ITS image, and
-                                ; returns. No fault, no hang - just a device
-                                ; table that never syncs and a window that
-                                ; never opens
+    mov dx, cs                  ; HDT_INIT: the far dispatcher runs in CS
+    mov si, ds                  ; callbacks and their heap claims use DS
+    mov cx, DRV_ORG + PKG_DISP  ; the resident dispatcher is C00Ch in the HMA
+    mov bx, hd_svc
+    mov al, HDT_INIT
+    call hd_tool_call
+    jc .freefail
 
     call hd_tool_back
     clc
@@ -518,7 +508,7 @@ HSV_LAST     equ 13
 hd_svc_raw:
     mov al, [es:si+HRQ_DEV]
     call hd_dev_row_ck          ; DI = the row, CF = 1 = no such device
-    jc hd_svc_out
+    jc .out                     ; (the jump below: hd_svc_out is out of reach)
     mov al, [es:si+HRQ_OP]
     mov [hd_rawop], al
     mov ax, [es:si+HRQ_LBA]
@@ -529,6 +519,7 @@ hd_svc_raw:
     mov es, [es:si+HRQ_SEG]     ; the buffer is in the TOOL's image
     call hd_raw
     pop es
+.out:
     jmp hd_svc_out
 
 ; --- HSV_SYNC: our device table into the tool's copy of it -------------------
@@ -581,7 +572,7 @@ hd_svc_state:
 hd_svc_mount:
     mov al, [es:si+HRQ_DEV]
     call hd_dev_row_ck          ; DI = the row, CF = 1 = no such device -
-    jc hd_svc_out               ; a REAL check now, not the fiction the old
+    jc .out                     ; a REAL check now, not the fiction the old
                                 ; comment described
     mov ah, [hd_sel]            ; the panel's highlight is the USER's; it is
     push ax                     ; borrowed below as hd_mount_one's routing
@@ -602,13 +593,14 @@ hd_svc_mount:
                                 ; (`pop` leaves CF alone)
     pop ax
     mov [hd_sel], ah            ; (mov leaves CF: hd_mount_one's verdict)
-    jc hd_svc_out
+    jc .out
     mov ax, [es:si+HRQ_DEV]     ; AL = HRQ_DEV, AH = HRQ_SLOT: which kernel
     call hd_vol_of              ; volume did it become? The row hd_mount_one
                                 ; filled says, and finding it here is what
                                 ; spares the tool a sight of hd_vols
     mov [es:si+HRQ_RES], al
-    jmp hd_svc_out
+.out:                           ; (each refusal above lands here with its CF:
+    jmp hd_svc_out              ; hd_svc_out is a 5-byte jcc away)
 
 hd_svc_unmount:
     mov ax, [es:si+HRQ_DEV]     ; AL = HRQ_DEV, AH = HRQ_SLOT

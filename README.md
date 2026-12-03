@@ -192,6 +192,8 @@ make live     # the live media (docs/LIVE-MEDIA.md): os8088-usb.img, a
               # bootable hard-disk image for a USB stick, and os8088.iso,
               # the same image as a live CD - the whole OS and every app
               # on one C: drive (make usb / make iso build them singly)
+make setup-media  # bootable installer floppies, USB images and CD ISOs
+                  # for 8088 real mode and 286+ protected mode
 make imager   # macOS: os8088 imager discovers floppy/USB/CD devices and
               # offers compatible built images (docs/IMAGER.md); asks the
               # geometry a period ROM reports before writing a CompactFlash
@@ -221,6 +223,12 @@ Timer, Bounce, Control Panel and Task Manager windows, and the dock
 strip](docs/screenshot.png)
 
 ## Writing real media: the disk imager
+
+To install os8088 on a hard disk, run `make imager` on a Mac and choose
+**Build Setup installer images for floppy, USB and CD**. Select a writer,
+then choose the Setup image for the machine's kernel edition. USB and CD
+include the full software library and supporting media for offline installation.
+Boot the medium and pick a separate hard disk in the fullscreen wizard. [Setup media guide](docs/LIVE-MEDIA.md)
 
 `make imager` is the one tool for putting any built image on any real medium
 from a Mac ([docs/IMAGER.md](docs/IMAGER.md)). It scans what is plugged in,
@@ -257,6 +265,10 @@ when it is plugged, not only at boot. The socket is a CH375 chip that the
 Book8088's BIOS uses for flash drives, so the driver leaves a flash drive
 alone. It has been exercised against a model of the chip rather than a real
 Book8088, so a report from one is welcome (SPEC.md 9.12).
+
+A **CGA light pen** can click and drag on a CGA CRT used as the primary
+display. Enable **CGA Light Pen** under **Control Panel → Drivers** and press
+the pen switch against a bright area. [Light pen guide](tools/guide/manuals/LIGHTPEN_DRV.md)
 
 An **EMS board** -- a Lo-tech 2MB board, or a PicoMEM's EMS -- gives programs
 up to 4MB of expanded memory, even on an XT: tick **EMS** on the Drivers page.
@@ -472,6 +484,11 @@ live media (`make live`) carries the games and applications too.
   the modem is usually on stays free — **and a PS/2 mouse** on machines that
   have somewhere to put one. Serial first, then PS/2; nothing is configured.
 - **Sound** — PC speaker, AdLib/OPL2, and Sound Blaster.
+- **Iomega Zip drives on the printer port** — the parallel Zip 100, Zip Plus
+  and Zip 250, read and written as a drive on the desktop (`ZIP.DRV`, ticked
+  on the Control Panel's Drivers page). Any printer port works, the IBM PC's
+  output-only one included: an XT reads a disk four bits at a time through
+  the status lines, and a bidirectional port is used a byte at a time.
 - **8086 real mode throughout**, so everything from a 4.77MHz IBM PC/XT to a
   Pentium runs the same image.
 
@@ -913,6 +930,19 @@ memory costs and the status of target validation; [the diary](docs/HOW-BREADXT-W
 records the implementation and independent review repairs. No external source
 or network service is needed by the guest or to rebuild its examples.
 
+**Christmas Tree Decorator** (`apps/xmastree/`, `XMASTREE.O88`) is an original
+cozy decorating game written in C. Choose one of sixteen rooms and one of
+sixteen trees, then decorate the whole room yourself - lights, garlands,
+ornaments and a topper on the tree, stockings, wreaths, rugs, candles, gifts and
+a cat around it - light the fire, let it snow, listen to the Holiday Radio and
+keep four scenes. The art is indexed 16-colour and black-and-white pictures in
+indexed packs (`XM*.XPK`) beside the program, so a small floppy can split them:
+`make xmastreedisk` builds the 1.44MB and 1.2MB disks with everything on one
+floppy, a 720KB program disk with a rooms disk, and a four-disk 360KB set, each
+named by what it holds. `tools/os88xmdisk.py` is the plan and prints the
+measured fit of every disk; `make xmastreebundle` builds a local WPK. See
+[the user guide](docs/XMASTREE-GUIDE.md).
+
 The compiler is [SmallerC](https://github.com/alexfru/SmallerC) (2-clause
 BSD), pinned to one commit and **fetched rather than vendored** — it is not in
 this repository, `tools/setup-cc.sh` builds it into the gitignored `build/cc`,
@@ -982,6 +1012,7 @@ cleanly and runs wrong when C meets this machine.
 | `build/cword*.img`     | 1.44MB / 720KB / 1.2MB / 360KB | Word in C: one package, its overlay a part of it, and `WELCOME.RTF` (`make cworddisk`) |
 | `build/2basic*.img`    | 1.44MB / 720KB / 1.2MB / 360KB | 2BASIC and 2BRES, with `EXAMPLES`, `GAMES`, `TESTS` and `TOOLS` laid out as upstream's B: disk (`make 2basicdisk`) |
 | `build/breadxt*.img`   | 1.44MB / 720KB / 1.2MB / 360KB | Breadboard XT: one native package with its overlay inside, eight editable BBX circuits and tutorial/model help (`make breadxtdisk`) |
+| `build/xmastree*.img`  | 1.44MB / 1.2MB / 720KB x2 / 360KB x4 | Christmas Tree Decorator: one disk with everything at 1.44MB and 1.2MB, a program disk plus a rooms disk at 720KB, four named disks at 360KB; every room and tree is on some disk of every set (`make xmastreedisk`) |
 | `build/runcpm*.img`    | 1.44MB / 720KB / 1.2MB / 360KB | RunCPM, package (its module and the CCP inside it) + CP/M drive A + the games and applications each holds (`make runcpmdisk`). What drive A carries is chosen per geometry at build time, so the 1.2MB disk fills itself and names what it left off in its own `LEFT-OFF.TXT` |
 | `build/paccman*.img`   | 1.44MB / 720KB / 1.2MB / 360KB | PaccMan, the C Pac-Man: the package and its README, no overlay (`make paccmandisk`) |
 | `build/c64*.img`       | 1.44MB / 720KB / 1.2MB / 360KB | Commodore 64: one package (the ROMs and its overlay are parts of `C64.O88`) + `README.TXT` + `COPYING` (`make c64disk`) |

@@ -139,6 +139,9 @@ bas_tb:
     db 15, 'OSAPI_WM_DAMAGE'
     dw 0x0162
     db 1, 1
+    db 16, 'OSAPI_WM_DORIGIN'
+    dw 0x0244
+    db 3, 0, 1, 3
     db 13, 'OSAPI_WM_GEOM'
     dw 0x0115
     db 1, 1
@@ -155,4 +158,4 @@ bas_tb:
     dw 0x010D
     db 1, 4
     db 0                            ; ...and the walk ends here
-BAS_TB_N equ 49
+BAS_TB_N equ 50

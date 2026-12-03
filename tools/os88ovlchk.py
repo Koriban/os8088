@@ -60,15 +60,19 @@ CCELL = re.compile(r'^\s*(?:OSAPI_(?:NCELL|FCELL)\s+'
 # all, which is how adding JSLOT alone would have bought nothing.
 CELLDEF = re.compile(r'^\s*OSAPI_(?:NSTUB|XSTUB)\s+([A-Za-z_]\w*)\s*,')
 MODS = ('.modc', '.modm', '.modu', '.modf', '.modl', '.modh', '.modp',
-        '.modd', '.modk', '.modx', '.modw', '.modj',
-        '.modn', '.mods', '.modq', '.modv', '.boot3m')  # module images
+        '.modd', '.modk', '.modx', '.modw', '.modj', '.modn', '.mods',
+        '.modq',    # CPWIDE.DRV, the wide Control Panel (SPEC.md 135)
+        '.modv',
+        '.modg',    # WALL.DRV, the desktop wallpaper (SPEC.md 136)
+        '.boot3m')  # module images
         # (2.8). THE UNION: .modm is this branch's and the rest upstream's,
         # and a name missing here is a module this tool silently does not
         # check - which is why the line carries that sentence, and why .modw
         # joined it at the 2026-10-14 merge, .modj/.modn at the 2026-10-18
-        # one, .mods at the second 2026-10-20 one and .modq/.modv (CPWIDE.DRV,
-        # SPEC.md 135) at the 2026-11-24 one, rather than replacing anything.
-        # THIS CONFLICT HAS NOW COME UP FOUR TIMES and the sentence above is
+        # one, .mods at the second 2026-10-20 one, .modq/.modv (CPWIDE.DRV,
+        # SPEC.md 135) at the 2026-11-24 one and .modg (WALL.DRV, SPEC.md
+        # 136) at the 2026-12-03 one, rather than replacing anything.
+        # THIS CONFLICT HAS NOW COME UP FIVE TIMES and the sentence above is
         # what resolves it every time: take the union.
 # `.boot3m` is the keyboard mouse's pointer half (SPEC.md 2.8.8, 9.6.7), a
 # module image with no FILE: it rides KERNEL.SYS's `.boot3` tail and is

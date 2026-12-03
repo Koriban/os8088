@@ -102,7 +102,12 @@ DEBUGSND    := $(BUILD)/debug-sound.img
 DEBUGSND120 := $(BUILD)/debug-sound-120.img
 DEBUGSND720 := $(BUILD)/debug-sound-720.img
 DEBUGSND360 := $(BUILD)/debug-sound-360.img
-DEBUGIMGS := $(DEBUGSND) $(DEBUGSND120) $(DEBUGSND720) $(DEBUGSND360)
+DEBUGINP    := $(BUILD)/debug-input.img
+DEBUGINP120 := $(BUILD)/debug-input-120.img
+DEBUGINP720 := $(BUILD)/debug-input-720.img
+DEBUGINP360 := $(BUILD)/debug-input-360.img
+DEBUGIMGS := $(DEBUGSND) $(DEBUGSND120) $(DEBUGSND720) $(DEBUGSND360) \
+             $(DEBUGINP) $(DEBUGINP120) $(DEBUGINP720) $(DEBUGINP360)
 APPSIMG := $(BUILD)/apps.img
 APPSIMG120 := $(BUILD)/apps120.img
 APPSIMG720 := $(BUILD)/apps720.img
@@ -177,7 +182,21 @@ ARCRELIMG120  := $(BUILD)/arcrel120.img
 ARCRELIMG720  := $(BUILD)/arcrel720.img
 ARCRELIMG360  := $(BUILD)/arcrel360.img
 
-# ...and all THIRTY-FOUR in one list, because it appeared in FOUR places (`all`
+# Dedicated INSTALL boot floppies (SPEC.md 117.11.1).
+SETUPIMG      := $(BUILD)/setup.img
+SETUPIMG120   := $(BUILD)/setup-120.img
+SETUPIMG720   := $(BUILD)/setup-720.img
+SETUPIMG360   := $(BUILD)/setup-360.img
+SETUPIMGS     := $(SETUPIMG) $(SETUPIMG120) $(SETUPIMG720) $(SETUPIMG360)
+MEGASETUPIMG  := $(BUILD)/megasetup.img
+MEGASETUP120  := $(BUILD)/megasetup120.img
+MEGASETUPIMGS := $(MEGASETUPIMG) $(MEGASETUP120)
+SETUPUSB      := $(BUILD)/setup-usb.img
+SETUPISO      := $(BUILD)/setup.iso
+MEGASETUPUSB  := $(BUILD)/megasetup-usb.img
+MEGASETUPISO  := $(BUILD)/megasetup.iso
+
+# ...and every one of them in one list, because it appeared in FOUR places (`all`
 # and the three tiers) and each of those had to be edited by hand the first
 # time a disk was added. A shipped image that is in `all` and in none of the
 # tiers is one no gate ever reads, which is the failure this prevents rather
@@ -190,7 +209,7 @@ SHIPIMGS := $(IMG) $(IMG120) $(IMG720) $(IMG360) \
             $(SMALLIMG360) $(SMALLIMG720) \
             $(WIN16IMG) $(WIN16IMG120) $(WIN16IMG720) $(WIN16IMG360) \
             $(ARCRELIMG) $(ARCRELIMG120) $(ARCRELIMG720) $(ARCRELIMG360) \
-            $(DEBUGIMGS)
+            $(DEBUGIMGS) $(SETUPIMGS)
 
 # AND THE NUMBER ABOVE IS CHECKED, because it had rotted twice over by the
 # time anyone counted: this fork's comment said twenty-two when the list held
@@ -200,7 +219,12 @@ SHIPIMGS := $(IMG) $(IMG120) $(IMG720) $(IMG360) \
 # 33 -> 34 at the 2026-11-19 upstream merge: GAMES2IMG360 joined the list,
 # and this fork's $(EXAMPLESIMGS) is still in it - the merge offered to drop
 # one or the other and the assertion is what asked.
-SHIPIMGS_N := 34
+# 34 -> 42 at the 2026-12-03 one, and the assertion is again what asked:
+# upstream's $(SETUPIMGS) is new (4, the dedicated INSTALL floppies, SPEC.md
+# 117.11.1) and $(DEBUGIMGS) grew from 4 to 8 when debug-input joined
+# debug-sound. 26 named images + EXAMPLES 4 + DEBUG 8 + SETUP 4 = 42, no
+# name twice - counted, not inferred from the difference.
+SHIPIMGS_N := 42
 ifneq ($(words $(SHIPIMGS)),$(SHIPIMGS_N))
 $(error SHIPIMGS holds $(words $(SHIPIMGS)) images, not the $(SHIPIMGS_N) the \
 comment above claims - correct the comment AND SHIPIMGS_N together)
@@ -522,8 +546,10 @@ endif
 # RTC=none|at|ns|rp|bios forces one rung of the clock ladder instead of
 # walking it (SPEC.md 37.90). Same reason as VIDEO=: QEMU has an MC146818 and
 # nothing else, so rung 1 always wins there and the other three would never
-# be reached under the QMP harness. `none` exercises the fallback date.
-RTCFORCE_none := 5
+# be reached under the QMP harness. `none` exercises the fallback date: a
+# CLK_FORCE no CLK_T_* will ever be - it was 5 until the latched SixPakPlus
+# took 5 and 6 (SPEC.md 37.90.2).
+RTCFORCE_none := 255
 RTCFORCE_at   := 1
 RTCFORCE_ns   := 2
 RTCFORCE_rp   := 3
@@ -2089,8 +2115,8 @@ OS88PKGB := python3 tools/os88pkg.py $(if $(PKGZ),--compress-if=$(PKGZBFMT))
 # stamp's name carries a checksum of it, so adding a name rebuilds the set.
 # TAKING ONE OFF does not rebuild that package (its rule no longer names the
 # stamp): `rm build/<pkg>.o88` once, by hand.
-LZBPKGS := artful audio browser calc chart gorillas telnet thewire wirechat cyclone dotdel missile sheet \
-           tank texpad wireball wireflet smallapp/calc smallapp/tank
+LZBPKGS := hddtool artful audio browser calc chart gorillas install telnet thewire wirechat cyclone \
+           dotdel missile sheet tank texpad wireball smallapp/calc smallapp/tank wireflet
 PKGZBSTAMP := $(BUILD)/.pkgzb$(if $(PKGZ),-$(PKGZ)-$(PKGZBFMT))-$(shell printf '%s' '$(LZBPKGS)' | cksum | cut -d' ' -f1)
 
 # ...AND A STAMP, for exactly SBSTAMP's reason one paragraph up: none of the
@@ -2482,7 +2508,7 @@ $(shell mkdir -p $(BUILD); \
                                       $(BUILD)/dock.drv $(BUILD)/extd.drv \
                                       $(BUILD)/win95.drv $(BUILD)/desk.drv \
                                       $(BUILD)/stikmenu.drv $(BUILD)/serial.drv \
-                                      $(BUILD)/cpwide.drv \
+                                      $(BUILD)/cpwide.drv $(BUILD)/wall.drv \
                                       $(BUILD)/boot.bin $(BUILD)/boot360.bin \
                                       $(BUILD)/boot120.bin \
                                       $(BUILD)/hdd.bin $(BUILD)/hdd.drv \
@@ -2927,7 +2953,7 @@ BIGMODS =
 else
 BIGMODS = $(KMODDIR)/hiber.drv $(KMODDIR)/dock.drv $(KMODDIR)/extd.drv \
           $(KMODDIR)/win95.drv $(KMODDIR)/desk.drv $(KMODDIR)/stikmenu.drv \
-          $(KMODDIR)/cpwide.drv
+          $(KMODDIR)/cpwide.drv $(KMODDIR)/wall.drv
 endif
 # FSCHECK.DRV (SPEC.md 118.14.1) is cut beside them and is NOT in $(DRIVERS):
 # it is no mod_tab row and the kernel never loads it - System Check does, from
@@ -2966,7 +2992,7 @@ KMODARGS += -m 3=$(BUILD)/hiber.drv -m 4=$(BUILD)/dock.drv -m 5=$(BUILD)/extd.dr
             -m 6=$(BUILD)/win95.drv -m 7=$(BUILD)/desk.drv \
             -m 8=$(BUILD)/stikmenu.drv -m 9=$(BUILD)/serial.drv \
             -m 10=$(BUILD)/keyboard.drv -m 11=$(BUILD)/cpwide.drv \
-            -m 12=$(BUILD)/fscheck.drv
+            -m 12=$(BUILD)/wall.drv -m 13=$(BUILD)/fscheck.drv
 endif
 # ...AND THE MODULES ARE 'CZ' FILES ON THE DISK (SPEC.md 2.8, 20.13.5), by
 # the route a driver took: mod_need sizes its claim from the directory hint
@@ -3114,8 +3140,11 @@ endif
 KERNNAME   := kernel.sys
 KERNFILE   := $(BUILD)/$(KERNNAME)
 
+# CPWIDE.DRV's assets, assembled into its image (SPEC.md 135.6; the rule is
+# $(BUILD)/cpwdat.bin's, below). kern_small assembles no byte of SPEC.md 135
+CPWDATBIN := $(if $(KERN_SMALL),,$(BUILD)/cpwdat.bin)
 $(BUILD)/kernel-full.bin: $(KERNEL_SRC) $(KERNEL_INC) $(ASSOCICO) $(FONTINC) $(BUILDINC) tools/os88ovlchk.py tools/os88cfx.py tools/os88ksig.py \
-                          $(BUILD)/stiklib.bin | $(BUILD)
+                          $(BUILD)/stiklib.bin $(CPWDATBIN) | $(BUILD)
 ifeq ($(NOOVLCHK),)
 	@python3 tools/os88ovlchk.py
 else
@@ -3726,7 +3755,14 @@ DRIVERS += $(BUILD)/usbmouse.drv
 # ...and the Olivetti Prodest PC1's Yamaha V6335D mouse (SPEC.md 9.15).
 # It shares DRVC_POINT with USBMOUSE.DRV, so the two rows are alternatives;
 # attach's class fence refuses a second publisher. It is optional and unticked.
-DRIVERS += $(BUILD)/pc1mouse.drv
+DRIVERS += $(BUILD)/pc1mouse.drv $(BUILD)/lightpen.drv
+# ...and SPEC.md 137's JOYSTICK.DRV, the game port: a drv_tab row with
+# SYSTEM.CFG bit 13, not wanted by default (the boot's sniff ticks it as the
+# machine's default when a stick answers, SPEC.md 137.2). kern_big and
+# kern_mega take $(DRIVERS); $(EMUDRIVERS) filters it back out (kern_emu has
+# no joystick, SPEC.md 137.1) and kern_small's $(SMALLDRIVERS) is a
+# restatement that never held it: no driver layer there
+DRIVERS += $(BUILD)/joystick.drv
 # ...and SPEC.md 107's EMS.DRV, a LIM EMS board's page registers: a drv_tab
 # row with SYSTEM.CFG bit 7, not wanted by default (its probe writes ports),
 # so a disk that carries it costs a machine with no board one directory slot
@@ -3758,12 +3794,12 @@ DRIVERS += $(BUILD)/vesa.drv
 # ($(SYS360OMITDRV)): no XT has a PCI bus. kern_small filters it back out
 # ($(SMALLDRIVERS) is a restatement that never held it)
 DRIVERS += $(BUILD)/pciether.drv
-# CPWIDE.DAT - the wide Control Panel's icons and driver catalog (SPEC.md
-# 135.6, 135.7): a DATA file beside CTRL.DRV, built by tools/cpwdat.py. It is
-# kern_big / kern_emu / kern_mega's alone - kern_small has no wide panel - and
-# $(SMALLDRIVERS) is a restatement that never held it. On a
-# boot disk: an ordinary file (SPEC.md 19.6), so it takes one root listing slot.
-DRIVERS += $(BUILD)/cpwide.dat
+# ZIP.DRV - SPEC.md 138's Iomega Zip drive on a parallel port. A drv_tab row
+# with SYSTEM.CFG bit 14, not wanted by default (attach writes the connect
+# sequence to a printer port). On every driver kernel's system disks, the
+# 360KB one included: the XT, nibble mode on its output-only port, is the
+# machine the drive was made for. kern_small's $(SMALLDRIVERS) never held it.
+DRIVERS += $(BUILD)/zip.drv
 # ...and SPEC.md 9.11's absolute pointer is NOT HERE, which is the one entry
 # in this list that is an absence. Its code is 386 instructions and the target
 # machine is an 8088, so it is the one file in the tree that MUST NOT BE
@@ -3830,7 +3866,10 @@ endif
 # RECURSIVE for $(DRIVERS)' own reason: $(KMODS) inside it reads $(KMODDIR),
 # which the emu image rule overrides per target so the on-demand kernel
 # modules come out of the emu kernel and not the shipped one.
-EMUDRIVERS = $(DRIVERS) $(BUILD)/vmmouse.drv
+# ...LESS JOYSTICK.DRV (SPEC.md 137.1) and ZIP.DRV (SPEC.md 138.1): kern_emu
+# has no row for either - the owner's decisions; no VM it targets emulates a
+# game port or a parallel-port Zip
+EMUDRIVERS = $(filter-out $(BUILD)/joystick.drv $(BUILD)/zip.drv,$(DRIVERS)) $(BUILD)/vmmouse.drv
 
 # ...and where that build goes. UP HERE WITH $(EMUDRIVERS) rather than down
 # with `make emu`, where $(SMALLDIR) sits beside `make small`, because the
@@ -3864,6 +3903,32 @@ EMUDIR := $(BUILD)/emuk
 # its one job. kern_small leaves it off ($(SMALLOMIT)).
 SYSAPPS := $(BUILD)/taskmgr.o88 $(BUILD)/thewire.o88 $(BUILD)/rlapply.o88
 SYSAPPSARGS := $(addprefix SYSTEM:,$(SYSAPPS))
+
+# THE BUILT-IN WALLPAPERS (SPEC.md 136.3): six .WAL files made by
+# tools/os88wall.py from kernel/wallart/, packed like any data file ('CZ', the
+# kernel's transparent read expands them) and carried in SYSTEM/WALLPAPR/ on
+# the system disks of kern_big, kern_emu and kern_mega in every geometry
+# they have. kern_small has no theme and no wallpaper (136.1): its disks do
+# not name these. NOT in $(SYSAPPS): they are data, not packages.
+WALLDESIGNS := bricks:BRICKS weave:WEAVE circuit:CIRCUIT floppy:FLOPPIES waves:WAVES stone:STONE
+SYSWALL := $(foreach d,$(WALLDESIGNS),$(BUILD)/wall/$(word 2,$(subst :, ,$(d))).WAL)
+SYSWALLARGS := $(addprefix SYSTEM/WALLPAPR:,$(SYSWALL))
+# At 360KB (SPEC.md 136.10.3, the owner's D12 of 2026-11-30) the system disk
+# carries the two one-cluster built-ins only: all six left it 3 clusters free,
+# too few for DESKCAL.DAT and the rest of SYSTEM/APPDATA/. The other four ride
+# util360.img's WALLPAPR/, for copying into A:\SYSTEM\WALLPAPR\.
+SYSWALL360 := $(BUILD)/wall/BRICKS.WAL $(BUILD)/wall/WEAVE.WAL
+SYSWALL360ARGS := $(addprefix SYSTEM/WALLPAPR:,$(SYSWALL360))
+UTILWALL360 := $(filter-out $(SYSWALL360),$(SYSWALL))
+define WALLRULE
+$(BUILD)/wall/$(2).WAL: tools/os88wall.py tools/os88lz.py kernel/wallart/$(1)-c.png \
+                        kernel/wallart/$(1)-m.png $(PKGZSTAMP) | $(BUILD)
+	python3 tools/os88wall.py -o $(BUILD)/wall $(if $(PKGZ),--fmt $(PKGZ)) $(1)
+endef
+$(foreach d,$(WALLDESIGNS),$(eval $(call WALLRULE,$(word 1,$(subst :, ,$(d))),$(word 2,$(subst :, ,$(d))))))
+.PHONY: wall
+#> [Build] wall :: the six built-in wallpapers (.WAL, SPEC.md 136.3) into build/wall/
+wall: $(SYSWALL)
 
 # --- ...and INSTALL in the ROOT (SPEC.md 117.6) --------------------------------
 # The setup wizard: the first thing a person looking at a new system disk
@@ -4221,15 +4286,18 @@ $(BUILD)/%.f88: faces/%.t88 tools/os88face.py | $(BUILD)
 $(BUILD)/faces:
 	mkdir -p $@
 
-# CPWIDE.DAT (SPEC.md 135.6) packs like a driver: a 'CZ' file the kernel's
-# transparent read expands into the claim the directory hint sizes. Every input
-# is a prerequisite - the two sheets, the catalog, the layout it is checked
-# against and the compressor - and PKGZSTAMP carries the PKGZ knob, so a
-# BUILD= tree (kern_emu's, kern_mega's, a knob's) rebuilds it for its own PKGZ.
-$(BUILD)/cpwide.dat: tools/cpwdat.py kernel/cpwfmt.inc drivers/catalog.toml \
-                     kernel/cpwart/cp-icons-16.png kernel/cpwart/cp-icons-32.png \
-                     tools/os88lz.py $(PKGZSTAMP) | $(BUILD)
-	python3 tools/cpwdat.py -o $@ $(if $(PKGZ),--fmt $(PKGZ))
+# CPWIDE.DAT (SPEC.md 135.6) - the wide Control Panel's icons and driver
+# catalog - is not a file on any disk: tools/cpwdat.py writes it UNPACKED here
+# and kernel/cpwide.inc `incbin`s it into CPWIDE.DRV's image (the owner's
+# no-required-sidecar rule, driver size pass 2), so the module file's own 'CZ'
+# packing covers it and one read brings both. A prerequisite of the KERNEL's
+# assembly, as stiklib.bin is, in every BUILD= tree but kern_small's, which
+# assembles no byte of SPEC.md 135 ($(CPWDATBIN), above the kernel's rule).
+# Every input is a prerequisite: the two sheets, the catalog and the layout it
+# is checked against.
+$(BUILD)/cpwdat.bin: tools/cpwdat.py kernel/cpwfmt.inc drivers/catalog.toml \
+                     kernel/cpwart/cp-icons-16.png kernel/cpwart/cp-icons-32.png | $(BUILD)
+	python3 tools/cpwdat.py -o $@
 
 $(BUILD)/faces/%.f88: $(BUILD)/%.f88 tools/os88lz.py $(PKGZSTAMP) | $(BUILD)/faces
 ifeq ($(PKGZ),)
@@ -4415,14 +4483,19 @@ COREAPPS360 := $(CORE_TOOLS360) $(CORE_GAMES360)
 # it would take two thirds of what the disk has left.
 # System Check's manifest marks them OPTIONAL (118.2.3), so a hard disk
 # installed from this disk is not reported as missing them.
-# The WIDE CONTROL PANEL's two files (SPEC.md 135.2) are the FIFTH and
-# SIXTH, the owner's decision of 2026-11-22: the wave-2 pages took the disk
-# past what it had left (708 clusters of 706), and a 360KB machine is an XT,
-# where the wide face's drawing and ~20KB of heap fit worse than on a 286+.
-# Without them the panel opens compact, silently - 135.2's refusal path - so
-# a 360KB boot is the compact face, as it was before 134 existed.
+# The WIDE CONTROL PANEL (SPEC.md 135.2) is the FIFTH, the owner's decision
+# of 2026-11-22: the wave-2 pages took the disk past what it had left (708
+# clusters of 706), and a 360KB machine is an XT, where the wide face's
+# drawing and its ~29KB of heap fit worse than on a 286+. Without it the
+# panel opens compact, silently - 135.2's refusal path - so a 360KB boot is
+# the compact face, as it was before 134 existed. (It was two files until
+# driver size pass 2 folded CPWIDE.DAT into the module's image.)
+# JOYSTICK.DRV (SPEC.md 137.9) is the SIXTH, the owner's decision of
+# 2026-11-30: with ZIP.DRV (SPEC.md 138) on the disk too, the two drivers took
+# it to 706 of 706 clusters and a 360KB machine could not write SYSTEM.CFG.
+# The game port's 17 clusters came off; 720KB and larger system disks keep it.
 SYS360OMITDRV = $(BUILD)/cdrom.drv $(HMAIMG) $(BUILD)/xmem.drv $(BUILD)/pciether.drv \
-                $(KMODDIR)/cpwide.drv $(BUILD)/cpwide.dat
+                $(KMODDIR)/cpwide.drv $(BUILD)/joystick.drv
 DRIVERS360 = $(if $(filter $(BUILD)/cdrom.drv,$(DRIVERS)),,$(error \
     DRIVERS360 filters $(BUILD)/cdrom.drv out of DRIVERS and it is not \
     there - SPEC.md 119.6.7's omission now matches nothing))$(filter-out \
@@ -4470,6 +4543,49 @@ $(BUILD)/rlapply.bin: apps/rlapply/rlapply.asm apps/os88api.inc \
 $(BUILD)/rlapply.o88: $(BUILD)/rlapply.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(BUILD)/rlapply.bin -o $@
 
+# WALLIMP (SPEC.md 136.12.6-136.12.9): a PNG or JPG made into a wallpaper
+# tile, for the Control Panel's Browse. PiXEL's two decoders are assembled a
+# THIRD time (71.30's sentence), against WALLIMP's own host block, which
+# tools/brpxlink.py --block reads out of wallimp.map - the Browser's
+# $(BUILD)/brpx/pxlink.inc is untouched by it. -DPXP_BG=170: what a
+# transparent pixel becomes is the desktop's grey, not the page's white.
+# wicube.inc is px_plcube alone, sliced out of pxplans.inc (the one table of
+# its seven the tile maker reads), so the shared source stays ONE file
+WIMPSRC := apps/wallimp/wallimp.asm apps/pixel/pxpart.inc apps/pixel/pxrec.inc \
+           apps/pixel/pxbayer.inc apps/os88api.inc apps/os88parts.inc \
+           apps/os88partsbody.inc apps/os88rseq.inc apps/os88ui.inc
+WIMPPXSRC := apps/pixel/pxpart.inc apps/pixel/pxrec.inc apps/pixel/pxplan.inc \
+             apps/pixel/pxplan1.inc apps/pixel/pxplans.inc apps/os88api.inc
+$(BUILD)/wimp/wicube.inc: apps/pixel/pxplans.inc | $(BUILD)
+	@mkdir -p $(BUILD)/wimp
+	awk '/^px_plcube:/{f=1} /^px_plgrey:/{f=0} f' $< > $@
+$(BUILD)/wallimp.bin: $(WIMPSRC) $(BUILD)/wimp/wicube.inc | $(BUILD)
+	$(NASM) -f bin -w+error $(STKLST) -I $(BUILD)/wimp/ -I apps/ -I apps/pixel/ \
+	        -o $@ apps/wallimp/wallimp.asm
+	@echo "wallimp: $(call FILESIZE,$@) bytes"
+$(BUILD)/wimp/pxlink.inc: $(BUILD)/wallimp.bin tools/brpxlink.py
+	python3 tools/brpxlink.py --block wi_pxhost wi_pxhend \
+	        $(BUILD)/wallimp.map $(BUILD)/wallimp.bin -o $@
+$(BUILD)/wimppng.bin: apps/pixel/pxpng.asm $(WIMPPXSRC) $(BUILD)/wimp/pxlink.inc
+	$(NASM) -f bin -w+error -DPXP_BG=170 -I $(BUILD)/wimp/ -I apps/ \
+	        -I apps/pixel/ -o $@ apps/pixel/pxpng.asm
+$(BUILD)/wimpjpeg.bin: apps/pixel/pxjpeg.asm apps/pixel/pxhmore.inc \
+                       $(WIMPPXSRC) $(BUILD)/wimp/pxlink.inc
+	$(NASM) -f bin -w+error -DPXP_BG=170 -I $(BUILD)/wimp/ -I apps/ \
+	        -I apps/pixel/ -o $@ apps/pixel/pxjpeg.asm
+$(BUILD)/wallimp.o88: $(BUILD)/wallimp.bin $(BUILD)/wimppng.bin \
+                      $(BUILD)/wimpjpeg.bin tools/os88pkg.py $(PKGZSTAMP)
+	$(OS88PKG) $(BUILD)/wallimp.bin -o $@ \
+	        --part $(BUILD)/wimppng.bin --part $(BUILD)/wimpjpeg.bin
+
+# ...on the system disks that have room ($(SYSWIMPARGS), SPEC.md 136.12.8):
+# 1.44MB, 1.2MB, 720KB, kern_emu's and kern_mega's (MEGASUB, its arm below),
+# in SYSTEM\ where CTRL.DRV's Browse finds it. NOT on os8088-360.img, which
+# has no room (136.10.3) - util360.img carries it at the root there - and
+# not a $(SYSAPPS) member for that reason. kern_small has no wallpaper
+SYSWIMP := $(if $(KERN_SMALL),,$(BUILD)/wallimp.o88)
+SYSWIMPARGS := $(addprefix SYSTEM:,$(SYSWIMP))
+
 # SYSTEM CHECK (SPEC.md 118). Its MANIFEST is the release it judges a volume
 # against: every file the system disk carries in the root, SYSTEM\ and
 # STIKAPPS\ - the kernel, $(DRIVERS360) (modules, BOOTHD.SYS and COLDHMA.SYS
@@ -4498,6 +4614,30 @@ $(BUILD)/syscheck.bin: apps/syscheck/syscheck.asm apps/syscheck/scan.inc \
 
 $(BUILD)/syscheck.o88: $(BUILD)/syscheck.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(BUILD)/syscheck.bin -o $@
+
+# --- INPUT CHECK (SPEC.md 139) -----------------------------------------------
+# The shell and its sections. EVERY file is a dependency: a section is an
+# %include, so a make that listed only inputchk.asm would ship the shell with
+# yesterday's keyboard section.
+INPUTCHK_SRC := apps/inputchk/inputchk.asm apps/inputchk/rows.inc \
+                apps/inputchk/ui.inc apps/inputchk/kread.inc \
+                apps/inputchk/moblk.inc apps/inputchk/summary.inc \
+                apps/inputchk/kbd.inc apps/inputchk/auto.inc \
+                apps/inputchk/serial.inc apps/inputchk/ps2.inc \
+                apps/inputchk/probe.inc apps/inputchk/other.inc \
+                apps/os88api.inc apps/os88ui.inc apps/os88dec.inc
+# THE KERNEL FINGERPRINT (SPEC.md 139.4): the 'ID' block's three words, read
+# from the kernel image this tree just built, so the package decodes the 'MO'
+# block only on the kernel it was made with.
+$(BUILD)/inputchk_kid.inc: $(BUILD)/kernel-full.bin tools/os88mousekid.py | $(BUILD)
+	python3 tools/os88mousekid.py $(BUILD)/kernel.map $(BUILD)/kernel-full.bin -o $@
+
+$(BUILD)/inputchk.bin: $(INPUTCHK_SRC) $(BUILD)/inputchk_kid.inc $(BUILDINC) | $(BUILD)
+	$(NASM) -f bin -w+error -I apps/ -I $(BUILD)/ -o $@ apps/inputchk/inputchk.asm
+	@echo "inputchk: $(call FILESIZE,$@) bytes"
+
+$(BUILD)/inputchk.o88: $(BUILD)/inputchk.bin tools/os88pkg.py $(PKGZSTAMP)
+	$(OS88PKG) $(BUILD)/inputchk.bin -o $@
 
 $(BUILD)/fontview.bin: apps/fontview/fontview.asm apps/os88api.inc \
                        apps/os88type.inc apps/os88ui.inc | $(BUILD)
@@ -4544,8 +4684,10 @@ $(SNDSTAMP): | $(BUILD)
 	@rm -f $(BUILD)/.sound-*
 	@touch $@
 
-$(BUILD)/sound.drv: $(BUILD)/sound.bin tools/os88drv.py $(PKGZSTAMP)
-	$(OS88DRV) $(BUILD)/sound.bin -o $@
+# Use the denser supported codec on every geometry, keeping System Check's
+# stored-byte manifest identical on hard disks installed from any source.
+$(BUILD)/sound.drv: $(BUILD)/sound.bin tools/os88drv.py $(PKGZSTAMP) $(PKGZBSTAMP) Makefile
+	python3 tools/os88drv.py $(if $(PKGZ),--compress-if=$(PKGZBFMT)) $< -o $@
 
 # ...and the SOUND DEBUG DISK's (SPEC.md 127.3): the same source and the same
 # knobs, with -DSNDDIAG - the probes and the stream keep a record, and one more
@@ -4953,6 +5095,7 @@ $(BUILD)/hddtool.bin: drivers/hdd/hddtool.asm apps/os88ui.inc drivers/hdd/hddabi
                   drivers/hdd/hdcom.inc drivers/hdd/hdsvc.inc drivers/hdd/hdsec.inc \
                   drivers/hdd/partw.inc drivers/hdd/fmt.inc drivers/hdd/tool.inc \
                   drivers/hdd/inst.inc drivers/hdd/cppage.inc drivers/hdd/ipkg.inc \
+                  drivers/hdd/drvchoice.inc apps/install/drvchoice.inc \
                   drivers/os88drv.inc apps/os88api.inc apps/os88rseq.inc \
                   $(BUILD)/mbr.bin | $(BUILD)
 	$(NASM) -f bin -w+error $(DRVDEF) $(HDBLOBDEF) -I drivers/hdd/ -I drivers/ -I apps/ -I $(BUILD) \
@@ -4977,8 +5120,10 @@ $(BUILD)/hddtool.bin: drivers/hdd/hddtool.asm apps/os88ui.inc drivers/hdd/hddabi
 # other driver (SPEC.md 20.13.5.1), tests/unit/t_pkg.py asserts it is packed
 # whenever the rest are - a plain tool beside compressed drivers is this rule
 # falling back - and tests/hddcp.py opens Format and Install off it.
-$(BUILD)/hddtool.drv: $(BUILD)/hddtool.bin tools/os88drv.py $(PKGZSTAMP)
-	$(OS88DRV) $(BUILD)/hddtool.bin -o $@
+# The on-demand install tool saves three 512-byte clusters on the 360 KB disk
+# with LZB. Honor unpacked and LZ4-only builds just like INSTALL itself.
+$(BUILD)/hddtool.drv: $(BUILD)/hddtool.bin tools/os88drv.py $(PKGZSTAMP) $(PKGZBSTAMP)
+	python3 tools/os88drv.py $(if $(PKGZ),--compress-if=$(PKGZBFMT)) $< -o $@
 
 # -DHDTOOL_PARA is the claim HDD.DRV makes for the tool, in PARAGRAPHS
 # (SPEC.md 50.3.7, so the granule and not a whole KB is what rounds it), and
@@ -5057,6 +5202,13 @@ $(BUILD)/usbmouse.bin: drivers/usbmouse/usbmouse.asm drivers/usbmouse/ch375sim.i
 $(BUILD)/usbmouse.drv: $(BUILD)/usbmouse.bin tools/os88drv.py $(PKGZSTAMP)
 	$(OS88DRV) $(BUILD)/usbmouse.bin -o $@
 
+# LIGHTPEN.DRV - switched CGA light pen (SPEC.md 9.17)
+$(BUILD)/lightpen.bin: drivers/lightpen/lightpen.asm drivers/os88drv.inc apps/os88api.inc | $(BUILD)
+	$(NASM) -f bin -w+error -I drivers/ -I apps/ -o $@ $<
+
+$(BUILD)/lightpen.drv: $(BUILD)/lightpen.bin tools/os88drv.py $(PKGZSTAMP)
+	$(OS88DRV) $< -o $@
+
 # PC1MOUSE.DRV - the Olivetti PC1's Yamaha V6335D mouse (SPEC.md 9.15)
 $(BUILD)/pc1mouse.bin: drivers/pc1mouse/pc1mouse.asm drivers/os88drv.inc apps/os88api.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I drivers/ -I apps/ -o $@ $<
@@ -5075,6 +5227,16 @@ $(BUILD)/pc1slow/pc1mouse.bin: drivers/pc1mouse/pc1mouse.asm drivers/os88drv.inc
 
 $(BUILD)/pc1slow/pc1mouse.drv: $(BUILD)/pc1slow/pc1mouse.bin tools/os88drv.py $(PKGZSTAMP)
 	$(OS88DRV) $(BUILD)/pc1slow/pc1mouse.bin -o $@
+
+# JOYSTICK.DRV - the game port (SPEC.md 137). `-I drivers/joy/` for joypkg.inc
+# and the page's joyui.inc (J5), which is a dependency once it exists
+JOYUIINC := $(wildcard drivers/joy/joyui.inc)
+$(BUILD)/joystick.bin: drivers/joy/joy.asm drivers/joy/joypkg.inc $(JOYUIINC) drivers/os88drv.inc apps/os88api.inc apps/os88ui.inc apps/os88dec.inc | $(BUILD)
+	$(NASM) -f bin -w+error -I drivers/ -I drivers/joy/ -I apps/ -o $@ $<
+	@echo "joystick: $(call FILESIZE,$@) bytes"
+
+$(BUILD)/joystick.drv: $(BUILD)/joystick.bin tools/os88drv.py $(PKGZSTAMP)
+	$(OS88DRV) $(BUILD)/joystick.bin -o $@
 
 # EMS.DRV - expanded memory on a LIM EMS board (SPEC.md 107)
 $(BUILD)/ems.bin: drivers/ems/ems.asm drivers/os88drv.inc apps/os88api.inc | $(BUILD)
@@ -5096,6 +5258,26 @@ $(BUILD)/cdrom.bin: $(CDROM_SRC) drivers/os88drv.inc apps/os88api.inc | $(BUILD)
 
 $(BUILD)/cdrom.drv: $(BUILD)/cdrom.bin tools/os88drv.py $(PKGZSTAMP)
 	$(OS88DRV) $(BUILD)/cdrom.bin -o $@
+
+# ZIP.DRV - SPEC.md 138: an Iomega Zip drive on the parallel port, the
+# Zip 100 (VPI0, zipppa.inc) and the Zip Plus / Zip 250 (VPI2, zipimm.inc),
+# behind one transport contract (ziptrans.inc). A block class: the kernel's
+# FAT driver reads the disk and this serves sectors. zip.asm holds the image
+# to its budget (ZIP_IMG_MAX, bss included) and fails the assembly past it.
+ZIP_SRC := drivers/zip/zip.asm drivers/zip/ziptrans.inc \
+           drivers/zip/zipppa.inc drivers/zip/zipimm.inc \
+           drivers/zip/zipscsi.inc drivers/zip/zipvol.inc \
+           drivers/zip/zipcp.inc drivers/zip/zippkg.inc
+$(BUILD)/zip.bin: $(ZIP_SRC) drivers/os88drv.inc apps/os88api.inc apps/os88ui.inc | $(BUILD)
+	$(NASM) -f bin -w+error -I drivers/zip/ -I drivers/ -I apps/ -o $@ $<
+	@echo "zip: $(call FILESIZE,$@) bytes"
+
+$(BUILD)/zip.drv: $(BUILD)/zip.bin tools/os88drv.py $(PKGZSTAMP)
+	$(OS88DRV) $(BUILD)/zip.bin -o $@
+
+#> [Build] zipdrv :: ZIP.DRV alone (SPEC.md 138), the Iomega Zip drive on a parallel port
+.PHONY: zipdrv
+zipdrv: $(BUILD)/zip.drv
 
 # HTTPFS.DRV - SPEC.md 122: a read-only volume served over HTTP, through the
 # socket verbs ETHER.DRV and the cable answer (drivers/net/netpkg.inc).
@@ -5322,8 +5504,8 @@ $(BUILD)/ether.bin: drivers/ether/ether.asm drivers/ether/ne2000.inc \
 
 $(BUILD)/ether.bin: $(ETHSTAMP)
 
-$(BUILD)/ether.drv: $(BUILD)/ether.bin tools/os88drv.py $(PKGZSTAMP)
-	$(OS88DRV) $(BUILD)/ether.bin -o $@
+$(BUILD)/ether.drv: $(BUILD)/ether.bin tools/os88drv.py $(PKGZSTAMP) $(PKGZBSTAMP) Makefile
+	python3 tools/os88drv.py $(if $(PKGZ),--compress-if=$(PKGZBFMT)) $< -o $@
 
 # PCIETHER.DRV (SPEC.md 125): the PCI half of the above, every big build's. It is
 # ether.asm's body (ethdrv.inc) and the stack's includes SHARED AS SOURCE over
@@ -5397,11 +5579,59 @@ $(IMG) $(IMG120) $(IMG720) $(IMG360) \
 $(APPSIMG) $(APPSIMG120) $(APPSIMG720) $(APPSIMG360) $(MOREIMG720) \
 $(SMALLIMG360) $(SMALLIMG720): Makefile
 
-$(IMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 tools/os88disk.py
+# The setup twins use the same payload and boot layout as the ordinary
+# systems. Only setup images include the reserved autostart link and art.
+SETUPLNK := $(BUILD)/setup/OSSETUP.LNK
+SETUPART := $(BUILD)/setup/SETUP.ART
+SETUPART360 := $(BUILD)/setup/compact/SETUP.ART
+SETUPART_FOR = $(if $(filter $(BUILD)/setup-360.img,$@),$(SETUPART360),$(SETUPART))
+SETUPARG = $(if $(filter $@,$(SETUPIMGS) $(MEGASETUPIMGS)),AUTOSTRT:$(SETUPLNK) $(SETUPART_FOR) $(SETUPCAT))
+
+# Recheck optional release disks after on-demand builds. The generator keeps
+# the catalog timestamp when its contents match, so the image stays current.
+.PHONY: setup-catalog-check
+define setup_catalog
+$(1): SETUPCAT := $(BUILD)/setup/$(2)/SETUP.CAT
+$(1): $(BUILD)/setup/$(2)/SETUP.CAT
+$(BUILD)/setup/$(2)/SETUP.CAT: setup-catalog-check $(3)
+	python3 tools/os88setupcat.py $(BUILD) $(2) $$@
+endef
+$(eval $(call setup_catalog,$(SETUPIMG),144,$(APPSIMG) $(WIN16IMG) $(ARCRELIMG)))
+$(eval $(call setup_catalog,$(SETUPIMG120),120,$(APPSIMG120) $(WIN16IMG120) $(ARCRELIMG120)))
+$(eval $(call setup_catalog,$(SETUPIMG720),720,$(APPSIMG720) $(WIN16IMG720) $(ARCRELIMG720) $(MOREIMG720)))
+$(eval $(call setup_catalog,$(SETUPIMG360),360,$(APPSIMG360) $(WIN16IMG360) $(ARCRELIMG360) $(MEDIAIMG360) $(OFFICEIMG360) $(NETWORKIMG360) $(GAMESIMG360) $(GAMES2IMG360) $(EMUIMG360) $(UTILIMG360)))
+$(eval $(call setup_catalog,$(MEGASETUPIMG),mega144,$(addprefix $(BUILD)/,megaapps.img megawin16.img megaxtmp3.img arcrelmega.img)))
+$(eval $(call setup_catalog,$(MEGASETUP120),mega120,$(addprefix $(BUILD)/,megaapps120.img megawin16-120.img megaxtmp3-120.img arcrelmega120.img)))
+
+$(SETUPIMGS) $(MEGASETUPIMGS): $(SETUPLNK) Makefile
+$(filter-out $(BUILD)/setup-360.img,$(SETUPIMGS)) $(MEGASETUPIMGS): $(SETUPART)
+$(BUILD)/setup-360.img: $(SETUPART360)
+
+$(SETUPART) $(SETUPART360): apps/install/setup-art.inc | $(BUILD)
+	@mkdir -p $(@D)
+	$(NASM) -f bin -w+error $(if $(filter $(SETUPART360),$@),-DSETUP_ART_COMPACT) -o $@ $<
+
+$(SETUPLNK): tools/os88lnk.py | $(BUILD)
+	@mkdir -p $(@D)
+	python3 tools/os88lnk.py $@ INSTALL.O88 --arg SETUP
+
+.PHONY: setup-media
+#> [Build] setup-media :: bootable setup floppies, USB and CD images for real and protected mode
+setup-media: $(SETUPIMGS) $(MEGASETUPIMGS) $(SETUPUSB) $(SETUPISO) $(MEGASETUPUSB) $(MEGASETUPISO)
+
+# Fixed Setup adds the full live software tree after the edition-specific disks.
+# The rules follow USBIMG and MEGAPKGS so make tracks their actual prerequisites.
+$(SETUPISO): $(SETUPUSB) $(SYSDOCRAW) tools/os88iso.py
+	python3 tools/os88iso.py -o $@ --boot-image $(SETUPUSB) --file README.TXT=$(SYSDOCRAW)
+
+$(MEGASETUPISO): $(MEGASETUPUSB) $(SYSDOCRAW) tools/os88iso.py
+	python3 tools/os88iso.py -o $@ --boot-image $(MEGASETUPUSB) --file README.TXT=$(SYSDOCRAW)
+
+$(IMG) $(SETUPIMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
-		$(SYSVIDARGS) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # The 720KB 3.5" DD disk (SPEC.md 19). It is the geometry the machines
 # BETWEEN the two shipped ones have: an XT or AT fitted with a 3.5" DD drive,
@@ -5412,11 +5642,11 @@ $(IMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSOPTIONAL) $(STI
 #
 # Same boot sector as the 360KB disk (see boot360.bin above): 9 spt, 2 heads,
 # 80 cylinders instead of 40, and the boot sector never counts cylinders.
-$(IMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS720) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 tools/os88disk.py
+$(IMG720) $(SETUPIMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS720) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 720 \
 		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(filter-out $(addprefix SYSTEM:,$(SYS720OMIT)),$(SYSOPTIONALARGS)) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS720) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
-		$(SYSVIDARGS) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(filter-out $(addprefix SYSTEM:,$(SYS720OMIT)),$(SYSOPTIONALARGS)) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS720) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # The 1.2MB 5.25" HD disk (SPEC.md 19). The geometry of the machine the 720KB
 # note above describes from the other side: an AT-class box - 286 and up, or a
@@ -5439,11 +5669,11 @@ $(IMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSOPTIONAL)
 # Its OWN boot sector, unlike the pair above it: 15 spt is a different track
 # shape, and boot/boot.asm's whole knowledge of a disk is SPT and HEADS. See
 # build/boot120.bin's rule for why that is three sectors and not four.
-$(IMG120): $(BUILD)/boot120.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 tools/os88disk.py
+$(IMG120) $(SETUPIMG120): $(BUILD)/boot120.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1200 \
 		--boot $(BUILD)/boot120.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
-		$(SYSVIDARGS) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # ETHERTEST - the system disk with a SYSTEM.CFG that already asks for the
 # Ethernet driver (SPEC.md 72.9). Nothing is ticked by hand, which is what
@@ -5553,10 +5783,10 @@ $(BUILD)/vxcfg/system.cfg: kernel/driver.inc | $(BUILD)
 	  (3).to_bytes(2,'little') + b'DW' + bytes([1,2]) + \
 	  (1 << 9).to_bytes(2,'little') + b'\0\0')" > $@
 
-$(BUILD)/vesa.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg tools/os88disk.py
+$(BUILD)/vesa.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg
 
 .PHONY: vesatest
@@ -5582,10 +5812,10 @@ $(BUILD)/vxbd/CITY.LNK: tools/os88lnk.py | $(BUILD)
 	@mkdir -p $(BUILD)/vxbd
 	python3 tools/os88lnk.py $@ 'CITY.PCX' --vol B
 
-$(BUILD)/vesablitd.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/CITY.LNK tools/os88disk.py
+$(BUILD)/vesablitd.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/CITY.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/CITY.LNK
 
 # ...and the 4-bit blit's (SPEC.md 120.3, tests/vesablit4.py): the same disk
@@ -5595,10 +5825,10 @@ $(BUILD)/vxbd/WBALL.LNK: tools/os88lnk.py | $(BUILD)
 	@mkdir -p $(BUILD)/vxbd
 	python3 tools/os88lnk.py $@ 'GAMES\WIREBALL.O88' --vol B
 
-$(BUILD)/vesablit4.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/WBALL.LNK tools/os88disk.py
+$(BUILD)/vesablit4.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/WBALL.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/WBALL.LNK
 
 # ...the fullscreen bracket's (SPEC.md 120.5, tests/vesafsx.py): Gorillas,
@@ -5614,16 +5844,16 @@ $(BUILD)/vxbd/SOLIT.LNK: tools/os88lnk.py | $(BUILD)
 	@mkdir -p $(BUILD)/vxbd
 	python3 tools/os88lnk.py $@ 'GAMES\SOLITAIR.O88' --vol B
 
-$(BUILD)/vesafsx.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/GORIL.LNK tools/os88disk.py
+$(BUILD)/vesafsx.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/GORIL.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/GORIL.LNK
 
-$(BUILD)/vesapref.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/SOLIT.LNK tools/os88disk.py
+$(BUILD)/vesapref.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/SOLIT.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/SOLIT.LNK
 
 $(BUILD)/vxpics.img: $(BUILD)/pixel.o88 apps/pixel/samples/CITY.PCX tools/os88disk.py | $(BUILD)
@@ -5650,16 +5880,16 @@ $(BUILD)/vxbd/VESABNCH.LNK: tools/os88lnk.py | $(BUILD)
 	@mkdir -p $(BUILD)/vxbd
 	python3 tools/os88lnk.py $@ 'VESABNCH.O88' --vol B
 
-$(BUILD)/vesabench.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/VESABNCH.LNK tools/os88disk.py
+$(BUILD)/vesabench.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vxcfg/system.cfg $(BUILD)/vxbd/VESABNCH.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vxcfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/VESABNCH.LNK
 
-$(BUILD)/vesabnc8.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vx8cfg/system.cfg $(BUILD)/vxbd/VESABNCH.LNK tools/os88disk.py
+$(BUILD)/vesabnc8.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vx8cfg/system.cfg $(BUILD)/vxbd/VESABNCH.LNK $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vx8cfg/system.cfg AUTOSTRT:$(BUILD)/vxbd/VESABNCH.LNK
 
 $(BUILD)/vxbench.img: $(BUILD)/vesabnch.o88 tools/os88disk.py | $(BUILD)
@@ -5706,10 +5936,10 @@ $(BUILD)/vx8cfg/system.cfg: kernel/driver.inc | $(BUILD)
 	  (3).to_bytes(2,'little') + b'DW' + bytes([1,2]) + \
 	  (1 << 9).to_bytes(2,'little') + b'VM' + bytes([3,4,0,0,0,0x8A]) + b'\0\0')" > $@
 
-$(BUILD)/vesa8.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vx8cfg/system.cfg tools/os88disk.py
+$(BUILD)/vesa8.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(BUILD)/vx8cfg/system.cfg $(SYSWALL) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/vx8cfg/system.cfg
 
 # VESA1024 - THE DISK THAT COMES UP AT 1024x768 ON A 1MB CARD. vesa8.img's
@@ -5949,6 +6179,28 @@ $(BUILD)/cdromsim.img: $(BUILD)/cdromtest.img $(BUILD)/cdromsim/CDROM.DRV tools/
 cdromtest: $(BUILD)/cdromtest.img $(BUILD)/cdromsim.img $(BUILD)/cdfix.iso
 	@echo "cdromtest: build/cdromtest.img - CDROM.DRV wanted; build/cdfix.iso the disc"
 	@echo "              Run: python3 tests/cdrom.py"
+
+# ZIPIMG - SPEC.md 138.8's QA disks: Iomega Zip disk images written on the HOST
+# by tools/os88zip.py, which is also what reads the guest's writes back out.
+# Five, each its own target so a row can name the one it opens in `wants=`:
+# zip100.img (IBM format: an MBR whose ONLY partition is in entry 4, FAT16, with
+# README.TXT, HELLO.TXT, DOCS/NOTE.TXT and the 200,000-byte BIG200.BIN),
+# zip100b.img (a second disk with other files, for the insert test),
+# zip100blank.img (formatted and empty, for the save test), zip100super.img
+# (a superfloppy: the BPB at sector 0, no partition table) and zip250.img (the
+# Zip 250, 489,532 sectors). All are SPARSE (under 1 MB of each 100 MB on the
+# host) and byte-identical from build to build. MartyPC's Zip drive reads and
+# writes the file in place (patches/18-zip-lpt.patch), so a row copies one
+# first (os88zip.py clone keeps the holes) and never opens the original.
+ZIPIMGS := zip100.img zip100b.img zip100blank.img zip100super.img zip250.img
+$(BUILD)/zip/%.img: tools/os88zip.py tools/os88disk.py
+	@mkdir -p $(BUILD)/zip
+	python3 tools/os88zip.py qa $(BUILD)/zip --only $*.img
+#> [Gate disks] zipimg :: the Zip drive's QA disks (IBM format, superfloppy, Zip 250), sparse, in build/zip/
+.PHONY: zipimg
+zipimg: $(addprefix $(BUILD)/zip/,$(ZIPIMGS))
+	@echo "zipimg: build/zip/{$(ZIPIMGS)} - read back with tools/os88zip.py"
+	@echo "              Run: python3 tests/zipmodel.py"
 
 # CDAUDIOIMG - SPEC.md 119.7's machine to LOOK at, because 86Box cannot be
 # driven from this host: build/cdaudio.cue is an audio CD of three generated
@@ -6230,10 +6482,10 @@ covoxtest: $(BUILD)/covoxsys720.img $(BUILD)/covoxsys360.img
 # is silent, so the guard below refuses the build if sound.drv ever leaves
 # $(DRIVERS) under another name - and t_debugdisk reads SOUND.DRV back off
 # each built image and compares it with build/snddiag/sound.drv.
-$(BUILD)/snddiag.bin: apps/snddiag/snddiag.asm apps/snddiag/sdtext.inc \
-                      drivers/sound/snddiag.inc drivers/sound/sndpkg.inc \
+$(BUILD)/snddiag.bin: apps/snddiag/snddiag.asm apps/snddiag/sdtext.inc apps/snddiag/sdlab.inc \
+                      drivers/sound/snddiag.inc drivers/sound/sndpkg.inc tests/benchlib.inc \
                       apps/os88api.inc apps/os88ui.inc apps/os88dec.inc $(BUILDINC) | $(BUILD)
-	$(NASM) -f bin -w+error -I apps/ -I drivers/sound/ -I $(BUILD)/ -o $@ apps/snddiag/snddiag.asm
+	$(NASM) -f bin -w+error -I apps/ -I drivers/sound/ -I tests/ -I $(BUILD)/ -o $@ apps/snddiag/snddiag.asm
 	@echo "snddiag: $(call FILESIZE,$@) bytes"
 
 $(BUILD)/snddiag.o88: $(BUILD)/snddiag.bin tools/os88pkg.py $(PKGZSTAMP)
@@ -6242,12 +6494,40 @@ $(BUILD)/snddiag.o88: $(BUILD)/snddiag.bin tools/os88pkg.py $(PKGZSTAMP)
 SDDRV := $(BUILD)/snddiag/sound.drv
 SDDRIVERS = $(if $(filter $(BUILD)/sound.drv,$(DRIVERS)),,$(error \
     the sound debug disk swaps $(BUILD)/sound.drv out of DRIVERS and it is \
-    not there - SPEC.md 127.2))$(filter-out $(BUILD)/sound.drv,$(DRIVERS)) $(SDDRV)
-SDDRIVERS360 = $(filter-out $(BUILD)/sound.drv,$(DRIVERS360)) $(SDDRV)
+    not there - SPEC.md 127.2))$(call DIAGDRV,$(filter-out $(BUILD)/sound.drv,$(DRIVERS))) $(SDDRV)
+SDDRIVERS360 = $(call DIAGDRV,$(filter-out $(BUILD)/sound.drv,$(DRIVERS360))) $(SDDRV)
+IDDRIVERS = $(call DIAGDRV,$(DRIVERS))
+IDDRIVERS360 = $(call DIAGDRV,$(DRIVERS360))
 SDFILES := $(BUILD)/snddiag.o88 apps/snddiag/SNDDEBUG.TXT \
            $(BUILD)/sdcfg/system.cfg AUTOSTRT:$(BUILD)/sdcfg/SNDDIAG.LNK
-SDAPPS := APPS:$(BUILD)/notepad.o88
-SDDEPS := $(KERNFILE) $(DRIVERS) $(SDDRV) $(SYSAPPS) $(SYSDOC) $(SYSLOGO) $(BUILD)/notepad.o88 \
+# THE OTHER DIAGNOSTICS RIDE EVERY DEBUG DISK, BY HAND (SPEC.md 127.1 rule 6,
+# the owner's of 2026-11-17): each disk autostarts its own program and carries
+# every other user-facing diagnostic in APPS\ beside Note Pad - the other debug
+# disks' programs and REDLINE (its Inspect page, SPEC.md 103.7) - so whichever
+# disk a user holds runs all of them. No second AUTOSTRT link: two programs
+# opening at once would compete for the keys one of them is counting. Until
+# they stop fitting the 360KB disk, then re-assess.
+DIAGTOOLS := $(BUILD)/redline.o88 $(BUILD)/snddiag.o88 $(BUILD)/inputchk.o88
+# A DEBUG DISK IS A BOOT DISK, not a system disk (the owner's, 2026-11-26,
+# when the 360KB sound disk ran out: 15 clusters free, its two reports
+# need ~24 - SPEC.md 127.1 rule 6's re-assessment). It keeps the drivers
+# that drive hardware and every OS tool, and leaves out what serves a
+# desktop someone lives on: the screen saver (the kernel's blanker is the
+# fallback, SPEC.md 79.1), hibernation, the RAM disk and its page, the
+# logo picture, and the system README - DIAGDOC, a short one of its own,
+# goes in its place. The guard refuses a drop that matches nothing.
+DIAGDROPDRV := $(BUILD)/saver.drv $(BUILD)/hiber.drv $(BUILD)/ramdisk.drv \
+               $(BUILD)/rampage.drv
+# (in apps/snddiag/ only because a folder of its own under apps/ is a package
+# to the live-media gate; it is both families' and names both)
+DIAGDOC := apps/snddiag/README.TXT
+DIAGDRV = $(if $(filter-out $(filter $(DIAGDROPDRV),$(1)),$(DIAGDROPDRV)),$(error \
+    a debug disk drops $(filter-out $(filter $(DIAGDROPDRV),$(1)),$(DIAGDROPDRV)) \
+    and it is not in the driver list - SPEC.md 127.1),$(filter-out $(DIAGDROPDRV),$(1)))
+SDAPPS := APPS:$(BUILD)/notepad.o88 \
+          $(addprefix APPS:,$(filter-out $(BUILD)/snddiag.o88,$(DIAGTOOLS)))
+SDDEPS := $(KERNFILE) $(DRIVERS) $(SDDRV) $(SYSAPPS) $(DIAGDOC) $(BUILD)/notepad.o88 \
+          $(DIAGTOOLS) \
           $(BUILD)/snddiag.o88 apps/snddiag/SNDDEBUG.TXT $(BUILD)/sdcfg/system.cfg \
           $(BUILD)/sdcfg/SNDDIAG.LNK tools/os88disk.py
 
@@ -6259,37 +6539,83 @@ $(BUILD)/sdcfg/system.cfg: | $(BUILD)
 
 $(BUILD)/sdcfg/SNDDIAG.LNK: tools/os88lnk.py | $(BUILD)
 	@mkdir -p $(BUILD)/sdcfg
-	python3 tools/os88lnk.py $@ 'SNDDIAG.O88' --vol A
+	python3 tools/os88lnk.py $@ 'SNDDIAG.O88' --vol A --arg AUTO
 
 $(DEBUGSND): $(BUILD)/boot.bin $(SDDEPS)
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(SYSDOC) $(SYSLOGOARG) \
+		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(DIAGDOC) \
 		$(SDFILES) $(APPDATAFOLDER)
 
 $(DEBUGSND120): $(BUILD)/boot120.bin $(SDDEPS)
 	python3 tools/os88disk.py -o $@ --size 1200 \
 		--boot $(BUILD)/boot120.bin --kernel $(KERNFILE) \
-		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(SYSDOC) $(SYSLOGOARG) \
+		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(DIAGDOC) \
 		$(SDFILES) $(APPDATAFOLDER)
 
 $(DEBUGSND720): $(BUILD)/boot360.bin $(SDDEPS)
 	python3 tools/os88disk.py -o $@ --size 720 \
 		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
-		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(SYSDOC) $(SYSLOGOARG) \
+		$(SDDRIVERS) $(SYSAPPSARGS) $(SDAPPS) $(DIAGDOC) \
 		$(SDFILES) $(APPDATAFOLDER)
 
 $(DEBUGSND360): $(BUILD)/boot360.bin $(SDDEPS)
 	python3 tools/os88disk.py -o $@ --size 360 \
 		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
-		$(SDDRIVERS360) $(SYSAPPSARGS) $(SDAPPS) $(SYSDOC) $(SYSLOGOARG) \
+		$(SDDRIVERS360) $(SYSAPPSARGS) $(SDAPPS) $(DIAGDOC) \
 		$(SDFILES) $(APPDATAFOLDER)
 
+# THE INPUT DEBUG DISK (SPEC.md 127.5): the SHIPPED kernel and drivers - no
+# driver swap, the keyboard and the mouse are the kernel's own - plus
+# INPUTCHK.O88 at the root and \AUTOSTRT\INPUTCHK.LNK carrying the parameter
+# AUTO (SPEC.md 26.10.7). Started that way, Input Check samples the keyboard
+# for its window, writes a numbered report to the disk it booted from, then
+# probes the controller and writes it again (SPEC.md 139.12). Started any other
+# way it is the interactive program and writes nothing by itself.
+IDFILES := $(BUILD)/inputchk.o88 apps/inputchk/INPDEBUG.TXT \
+           AUTOSTRT:$(BUILD)/idcfg/INPUTCHK.LNK
+IDAPPS := APPS:$(BUILD)/notepad.o88 \
+          $(addprefix APPS:,$(filter-out $(BUILD)/inputchk.o88,$(DIAGTOOLS)))
+IDDEPS := $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(DIAGDOC) $(BUILD)/notepad.o88 \
+          $(DIAGTOOLS) \
+          $(BUILD)/inputchk.o88 apps/inputchk/INPDEBUG.TXT \
+          $(BUILD)/idcfg/INPUTCHK.LNK tools/os88disk.py
+
+$(BUILD)/idcfg/INPUTCHK.LNK: tools/os88lnk.py | $(BUILD)
+	@mkdir -p $(BUILD)/idcfg
+	python3 tools/os88lnk.py $@ 'INPUTCHK.O88' --arg AUTO
+
+$(DEBUGINP): $(BUILD)/boot.bin $(IDDEPS)
+	python3 tools/os88disk.py -o $@ --size 1440 \
+		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
+		$(IDDRIVERS) $(SYSAPPSARGS) $(IDAPPS) $(DIAGDOC) \
+		$(IDFILES) $(APPDATAFOLDER)
+
+$(DEBUGINP120): $(BUILD)/boot120.bin $(IDDEPS)
+	python3 tools/os88disk.py -o $@ --size 1200 \
+		--boot $(BUILD)/boot120.bin --kernel $(KERNFILE) \
+		$(IDDRIVERS) $(SYSAPPSARGS) $(IDAPPS) $(DIAGDOC) \
+		$(IDFILES) $(APPDATAFOLDER)
+
+$(DEBUGINP720): $(BUILD)/boot360.bin $(IDDEPS)
+	python3 tools/os88disk.py -o $@ --size 720 \
+		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
+		$(IDDRIVERS) $(SYSAPPSARGS) $(IDAPPS) $(DIAGDOC) \
+		$(IDFILES) $(APPDATAFOLDER)
+
+$(DEBUGINP360): $(BUILD)/boot360.bin $(IDDEPS)
+	python3 tools/os88disk.py -o $@ --size 360 \
+		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
+		$(IDDRIVERS360) $(SYSAPPSARGS) $(IDAPPS) $(DIAGDOC) \
+		$(IDFILES) $(APPDATAFOLDER)
+
 .PHONY: debugdisks
-#> [Test] debugdisks :: the sound debug disk in four geometries: boots into a report on what SOUND.DRV found (SPEC.md 127)
+#> [Test] debugdisks :: the debug disks (sound, input) in four geometries: each boots into a report (SPEC.md 127)
 debugdisks: $(DEBUGIMGS)
 	@echo "debugdisks: build/debug-sound{,-120,-720,-360}.img - boots into"
 	@echo "            SNDDIAG.O88 with the -DSNDDIAG SOUND.DRV (SPEC.md 127)"
+	@echo "            build/debug-input{,-120,-720,-360}.img - boots into"
+	@echo "            INPUTCHK.O88 AUTO: keyboard + mouse report (SPEC.md 127.5)"
 
 # PICOMEMTEST - the PicoMEM field disks (SPEC.md 34.10.1, 72.2, 9.12.7):
 # covoxtest's shape, with 'DW' = bit 0 (SOUND.DRV) | bit 4 (ETHER.DRV) |
@@ -6669,7 +6995,7 @@ $(BUILD)/ftpapps.img: $(FTPDFILES) tools/os88disk.py
 # clusters that geometry has do not hold MINES.O88 and JETBRAIN.F88 as well as
 # SPEC.md 70.9's parser, and §24.3 carries the arithmetic.
 #
-# SYS360SPC IS THE ONE SHIPPED IMAGE OFF THE IBM CLUSTER SIZE (SPEC.md
+# SYS360SPC gives the 360KB system and setup images smaller clusters (SPEC.md
 # 19.3.2): 512-byte clusters, a 3-sector FAT and the data area at LBA 14, which
 # takes this disk - the only full one - from 11KB free to 22KB by halving the
 # slack each of its files pays. IBM DOS 3.30 reads it correctly, because it
@@ -6678,11 +7004,11 @@ $(BUILD)/ftpapps.img: $(FTPDFILES) tools/os88disk.py
 # is what fails if this flag is lost, and autostart360.img below takes it too
 # because it is this disk plus four files.
 SYS360SPC := --spc 1
-$(IMG360): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS360) $(SYSAPPS) $(STIKAPPS) $(STIKNOTESTXT) $(SYSROOT360) $(SYSINST) $(COREAPPS360) $(SYSDOC) $(SYSLOGO) $(FACES360) $(FACELIC) tools/os88disk.py
+$(IMG360) $(SETUPIMG360): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS360) $(SYSAPPS) $(STIKAPPS) $(STIKNOTESTXT) $(SYSROOT360) $(SYSINST) $(COREAPPS360) $(SYSLOGO) $(FACES360) $(FACELIC) $(SYSWALL360) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 360 $(SYS360SPC) \
 		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
-		$(DRIVERS360) $(SYSAPPSARGS) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG360) $(SYSINST) $(COREAPPSARGS360) $(SYSDOC) $(SYSLOGOARG) $(FACESARG360) \
-		$(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(DRIVERS360) $(SYSAPPSARGS) $(SYSWALL360ARGS) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG360) $(SYSINST) $(COREAPPSARGS360) $(SYSLOGOARG) $(FACESARG360) \
+		$(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # AUTOSTARTTEST - the LINKS and AUTOSTART gate's disk (SPEC.md 26.10): the
 # shipped 360KB system disk plus \AUTOSTRT holding a link to the Task Manager
@@ -7039,6 +7365,30 @@ $(BUILD)/drvcall.img: $(BUILD)/drvcall.o88 tools/os88disk.py
 $(BUILD)/drvcall360.img: $(BUILD)/drvcall.o88 tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 360 $(BUILD)/drvcall.o88
 
+# JOYGATE: the gate for JOYSTICK.DRV's package door (SPEC.md 137.4, J9). One click
+# runs joy_find/joy_read/joy_state/JOYV_RAW through apps/os88joy.inc and leaves
+# every answer in the package's own image; tests/joystick.py sets the sticks
+# with Marty.joy() on a *_joy machine and reads them back. 720KB as well as
+# 1.44MB: the *_joy machines have 720KB drives, because the 360KB system disk
+# does not carry JOYSTICK.DRV (SPEC.md 137.9).
+#   make joygatetest && python3 tests/joystick.py
+.PHONY: joygatetest
+joygatetest: $(BUILD)/joygate.img $(BUILD)/joygate720.img
+
+$(BUILD)/joygate.bin: tests/joygate/joygate.asm apps/os88api.inc apps/os88joy.inc \
+                      apps/os88pit.inc | $(BUILD)
+	$(NASM) -f bin -w+error -I apps/ -o $@ tests/joygate/joygate.asm
+	@echo "joygate: $(call FILESIZE,$@) bytes"
+
+$(BUILD)/joygate.o88: $(BUILD)/joygate.bin tools/os88pkg.py
+	python3 tools/os88pkg.py $(BUILD)/joygate.bin -o $@
+
+$(BUILD)/joygate.img: $(BUILD)/joygate.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 1440 $(BUILD)/joygate.o88
+
+$(BUILD)/joygate720.img: $(BUILD)/joygate.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 720 $(BUILD)/joygate.o88
+
 # SOCKTEST: the gate for the SOCKET verbs (SPEC.md 62.11). It fetches a page over the parallel cable
 # through NET.DRV's package door and reports what came back. Its far end is
 # tests/lptlink/partner.py's SocketBox - REAL host sockets - so it needs no
@@ -7255,7 +7605,7 @@ REALDMG_SRC := apps/realdmg/realdmg.asm apps/realdmg/rdgdefs.inc \
                apps/realdmg/rdgsys.inc apps/realdmg/rdgppu.inc apps/realdmg/rwfsx.inc apps/realdmg/rwkeys.inc \
                $(BUILD)/rdgcore.inc \
                apps/os88api.inc apps/os88mega.inc apps/os88ui.inc apps/os88parts.inc \
-               apps/os88partsbody.inc apps/os88rseq.inc apps/os88alt.inc apps/os88pit.inc apps/realdmg/rwlog.inc apps/realdmg/rwbank.inc apps/realdmg/rwstate.inc apps/realdmg/rwreplay.inc \
+               apps/os88partsbody.inc apps/os88rseq.inc apps/os88alt.inc apps/os88fsxw.inc apps/os88pit.inc apps/realdmg/rwlog.inc apps/realdmg/rwbank.inc apps/realdmg/rwstate.inc apps/realdmg/rwreplay.inc \
                apps/realdmg/rwfm.inc apps/realdmg/rwmove.inc drivers/sound/sndpkg.inc \
                apps/os88data.inc
 $(BUILD)/realdmg.bin: $(REALDMG_SRC) | $(BUILD)
@@ -7630,8 +7980,8 @@ xtmp3: x3xt
 
 # INSTALL (SPEC.md 117): the setup wizard, in the root of every kern_big
 # system disk ($(SYSINST)). It installs nothing itself - OSAPI_DRV_USE and
-# HDD.DRV's HDV_TOOL reach the Control Panel's own engine - so its only
-# dependencies are the SDK and the two shared includes.
+# HDD.DRV's HDV_TOOL reach the Control Panel's own engine - so the package supplies
+# the pages, artwork and input handling for that engine.
 #
 # THE RELEASE is the first line of apps/install/OS88VER.TXT (SPEC.md 117.10.1),
 # which the release skill writes, and INURL is where the published tree is
@@ -7649,12 +7999,15 @@ INURLBASE := http://os8088.com/net/
 INURL := $(INURLBASE)big/
 INMEGAURL := $(INURLBASE)mega/
 INEMUURL := $(INURLBASE)emu/
-$(BUILD)/install.bin: apps/install/install.asm apps/os88api.inc apps/os88ui.inc \
+IN_SRC := apps/install/install.asm $(wildcard apps/install/*.inc)
+IN_INC := -I apps/install/ -I apps/ -I drivers/httpfs/ -I drivers/net/
+
+$(BUILD)/install.bin: $(IN_SRC) apps/os88api.inc apps/os88ui.inc \
                       apps/os88dec.inc apps/os88link.inc apps/os88data.inc \
                       drivers/httpfs/hfpkg.inc drivers/net/netpkg.inc \
                       apps/os88sock.inc apps/install/OS88VER.TXT | $(BUILD)
 	$(NASM) -f bin -w+error --before "[map all $(BUILD)/install.map]" \
-		-I apps/ -I drivers/httpfs/ -I drivers/net/ -D"IN_REL='$(INREL)'" \
+		$(IN_INC) -D"IN_REL='$(INREL)'" \
 		-D"IN_URL='$(INURL)'" -o $@ apps/install/install.asm
 	@echo "install: $(call FILESIZE,$@) bytes"
 
@@ -7663,12 +8016,12 @@ $(BUILD)/install.bin: apps/install/install.asm apps/os88api.inc apps/os88ui.inc 
 # ONE RECIPE, TWO FILES: the map is a row's want (tests/netinst.py), and as a
 # side product with no rule of its own a tree build that named it before the
 # .o88 stopped on "No rule to make target" (tools/os88soak.py's frozen tree).
-$(BUILD)/install-gate.bin $(BUILD)/install-gate.map &: apps/install/install.asm apps/os88api.inc apps/os88ui.inc \
+$(BUILD)/install-gate.bin $(BUILD)/install-gate.map &: $(IN_SRC) apps/os88api.inc apps/os88ui.inc \
                            apps/os88dec.inc apps/os88link.inc apps/os88data.inc \
                            drivers/httpfs/hfpkg.inc drivers/net/netpkg.inc \
                            apps/os88sock.inc apps/install/OS88VER.TXT | $(BUILD)
 	$(NASM) -f bin -w+error --before "[map all $(BUILD)/install-gate.map]" \
-		-I apps/ -I drivers/httpfs/ -I drivers/net/ \
+		$(IN_INC) \
 		-D"IN_REL='$(INREL)'" -D"IN_URL='http://10.0.2.2:8096/net/'" \
 		-o $(BUILD)/install-gate.bin apps/install/install.asm
 
@@ -7703,24 +8056,24 @@ $(BUILD)/nettree/emu/OS88.IDX: $(BUILD)/emu.img $(APPSIMG) $(WIN16IMG) apps/inst
 	python3 tools/os88nettree.py $(BUILD)/emu.img $(APPSIMG) $(WIN16IMG) \
 		apps/install/OS88VER.TXT $(BUILD)/nettree/emu
 
-$(BUILD)/install.o88: $(BUILD)/install.bin tools/os88pkg.py $(PKGZSTAMP)
-	$(OS88PKG) $(BUILD)/install.bin -o $@
+$(BUILD)/install.o88: $(BUILD)/install.bin tools/os88pkg.py $(PKGZSTAMP) $(PKGZBSTAMP)
+	$(OS88PKGB) $(BUILD)/install.bin -o $@
 
 # ...and kern_emu's (SPEC.md 117.10.2), $(MEGAINST)'s shape: the same source
 # asking the emu tree, in a folder of its own so it lands as INSTALL.O88
-$(EMUDIR)/apps/install.bin: apps/install/install.asm apps/os88api.inc apps/os88ui.inc \
+$(EMUDIR)/apps/install.bin: $(IN_SRC) apps/os88api.inc apps/os88ui.inc \
                             apps/os88dec.inc apps/os88link.inc apps/os88data.inc \
                             drivers/httpfs/hfpkg.inc drivers/net/netpkg.inc \
                             apps/os88sock.inc apps/install/OS88VER.TXT | $(BUILD)
 	@mkdir -p $(EMUDIR)/apps
 	$(NASM) -f bin -w+error --before "[map all $(EMUDIR)/apps/install.map]" \
-		-I apps/ -I drivers/httpfs/ -I drivers/net/ -D"IN_REL='$(INREL)'" \
+		$(IN_INC) -D"IN_REL='$(INREL)'" \
 		-D"IN_URL='$(INEMUURL)'" -o $@ apps/install/install.asm
 
 $(EMUINST): $(EMUDIR)/apps/install.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(EMUDIR)/apps/install.bin -o $@
 
-$(BUILD)/bounce.bin: apps/bounce/bounce.asm apps/os88api.inc apps/os88ui.inc \
+$(BUILD)/bounce.bin: apps/bounce/bounce.asm apps/os88gfx.inc apps/os88api.inc apps/os88ui.inc \
                      | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -o $@ apps/bounce/bounce.asm
 	@echo "bounce: $(call FILESIZE,$@) bytes"
@@ -7906,7 +8259,7 @@ $(DOSNETSTAMP): | $(BUILD)
 # an edit to os88chart.inc rebuilt CHART.O88 and left SHEET.O88 stale - which
 # presents as a fix that did not work, on a binary that never contained it.
 # Four other rules had the same hole and were fixed with this one.
-SHEET_SRC := apps/sheet/sheet.asm apps/os88api.inc \
+SHEET_SRC := apps/sheet/sheet.asm apps/os88gfx.inc apps/os88api.inc \
              apps/os88ui.inc apps/os88line.inc apps/os88text.inc apps/os88kbd.inc \
              apps/os88chart.inc apps/os88chartbss.inc \
              apps/os88chartovl.inc apps/os88fp.inc apps/os88dec.inc \
@@ -8002,7 +8355,8 @@ imgtestdisk: $(BUILD)/imgtest.o88
 
 # Chart: a standalone SYLK/DIF/BIFF bar-chart viewer, sharing its
 # rasterizer/BMP-writer with Sheet's own live chart window (os88chart.inc).
-$(BUILD)/chart.bin: apps/chart/chart.asm apps/os88api.inc apps/os88chart.inc \
+$(BUILD)/chart.bin: apps/chart/chart.asm apps/os88gfx.inc apps/os88api.inc \
+                    apps/os88chart.inc \
                     apps/os88chartbss.inc apps/os88chartovl.inc \
                     apps/os88fp.inc apps/os88ui.inc apps/os88dec.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -o $@ apps/chart/chart.asm
@@ -9283,24 +9637,24 @@ $(BUILD)/browser.part.bin: $(BUILD)/browser.bin $(BUILD)/brdownload_part_symbols
 BRIMGK := BR_CHUNK BR_IMGRMAX BR_CELL OPT_ANIM OPT_CACHE
 $(BUILD)/brimage_part_symbols.inc: $(BUILD)/browser.bin \
                            apps/browser/brimage_part.asm \
-                           apps/browser/brimage_anim.inc \
+                           apps/browser/brimage_anim.inc apps/browser/bratkinson.inc \
                            apps/browser/brimage_px.inc \
                            apps/browser/brimage_const.inc \
                            tools/brdlsyms.py | $(BUILD)
 	python3 tools/brdlsyms.py $(BUILD)/browser.map \
-	        apps/browser/brimage_part.asm apps/browser/brimage_anim.inc \
+	        apps/browser/brimage_part.asm apps/browser/brimage_anim.inc apps/browser/bratkinson.inc \
 	        apps/browser/brimage_px.inc apps/browser/brimage_const.inc \
 	        --also net_cls od_find $(BRIMGK) -o $@
 
 $(BUILD)/browser.imgpart.bin: $(BUILD)/browser.bin $(BUILD)/brimage_part_symbols.inc \
                            apps/browser/brimage_part.asm \
-                           apps/browser/brimage_anim.inc \
+                           apps/browser/brimage_anim.inc apps/browser/bratkinson.inc \
                            apps/browser/brimage_px.inc \
                            apps/browser/brimage_const.inc \
                            apps/browser/brdocmarks.inc \
                            apps/pixel/pxpart.inc apps/pixel/pxrec.inc \
                            apps/os88lzw.inc apps/pixel/pxplan1.inc \
-                           apps/pixel/pxplans.inc apps/pixel/pxt1.inc \
+                           apps/pixel/pxplans.inc apps/pixel/pxt1.inc apps/pixel/pxatkinson.inc \
                            apps/pixel/pxbayer.inc \
                            drivers/net/netpkg.inc \
                            tools/brdlsyms.py apps/os88api.inc | $(BUILD)
@@ -9717,7 +10071,7 @@ $(BUILD)/fractal.o88: $(BUILD)/fractal.bin tools/os88pkg.py $(PKGZSTAMP)
 # BMP load/save through the Standard File dialog. Needs ~620KB of conventional
 # memory for its canvas (int 12h decides; a smaller machine gets a notice
 # window instead), so `make run-640` is the way to exercise it.
-$(BUILD)/paint.bin: apps/paint/paint.asm apps/os88api.inc apps/os88ui.inc \
+$(BUILD)/paint.bin: apps/paint/paint.asm apps/os88gfx.inc apps/os88api.inc apps/os88ui.inc \
                     apps/os88alt.inc apps/os88lzw.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -o $@ apps/paint/paint.asm
 	@echo "paint:  $(call FILESIZE,$@) bytes"
@@ -9761,7 +10115,7 @@ $(BUILD)/solitair.o88: $(BUILD)/solitair.bin tools/os88pkg.py $(PKGZSTAMP)
 $(BUILD)/tank.bin: apps/tank/tank.asm apps/tank/tkraster.inc apps/os88dec.inc \
                     apps/tank/tktmpl.inc \
                     apps/tank/tk3d.inc apps/tank/tkgame.inc \
-                    apps/tank/tkattr.inc apps/tank/tkhs.inc apps/os88data.inc \
+                    apps/tank/tkattr.inc apps/tank/tkhs.inc apps/os88data.inc apps/os88fsxw.inc \
                     apps/tank/tksin.inc apps/tank/tkridge.inc \
                     apps/tank/tktan.inc apps/tank/tknib.inc \
                     apps/tank/tkover.inc apps/tank/tklogo.inc \
@@ -9796,7 +10150,7 @@ SKIES_SRC := apps/skies/skies.asm apps/skies/csraster.inc \
              apps/skies/cspanel.inc apps/skies/cssin.inc \
              apps/skies/cswmac.inc apps/skies/csvocab.inc \
              apps/skies/csart.inc apps/skies/csdiag.inc \
-             apps/skies/csset.inc apps/os88data.inc $(CSWORLDS) \
+             apps/skies/csset.inc apps/os88data.inc apps/os88fsxw.inc $(CSWORLDS) \
              apps/skies/csload.asm apps/skies/csicon.inc \
              apps/os88api.inc apps/os88ui.inc \
              apps/os88parts.inc apps/os88partsbody.inc apps/os88rseq.inc \
@@ -9977,7 +10331,7 @@ PXGAME_SRC  := apps/pixelstein/pxgame.asm apps/pixelstein/pxicon.inc \
                apps/pixelstein/pxact.inc apps/pixelstein/pxhud.inc \
                apps/pixelstein/pxhs.inc \
                $(PXSTEIN_GEN) apps/os88api.inc apps/os88ui.inc \
-               apps/os88pit.inc
+               apps/os88pit.inc apps/os88fsxw.inc
 PXSLEVELS   := $(wildcard apps/pixelstein/levels/*.txt)
 PXSART      := $(wildcard apps/pixelstein/art/*.png)
 
@@ -10072,7 +10426,7 @@ pxsgen:
 	rm -f $(BUILD)/pxslev.bin $(BUILD)/pxsart.bin
 	$(MAKE) $(BUILD)/pxslev.bin $(BUILD)/pxsart.bin
 
-$(BUILD)/arkanoid.bin: apps/arkanoid/arkanoid.asm apps/os88api.inc apps/os88ui.inc | $(BUILD)
+$(BUILD)/arkanoid.bin: apps/arkanoid/arkanoid.asm apps/os88gfx.inc apps/os88api.inc apps/os88ui.inc apps/os88joy.inc | $(BUILD)
 	$(NASM) -f bin -w+error $(STKLST) -I apps/ -o $@ apps/arkanoid/arkanoid.asm
 	@echo "arkanoid: $(call FILESIZE,$@) bytes"
 
@@ -10090,7 +10444,7 @@ $(BUILD)/arkanoid.o88: $(BUILD)/arkanoid.bin tools/os88pkg.py $(PKGZSTAMP)
 # colours that survive SPEC.md 39.4's reduction to three inks. No heap claim:
 # every array is sized by the arcade's object counts and fits the package bss.
 $(BUILD)/missile.bin: apps/missile/missile.asm apps/os88api.inc apps/os88gfx.inc \
-                      apps/os88alt.inc | $(BUILD)
+                      apps/os88alt.inc apps/os88fsxw.inc | $(BUILD)
 	$(NASM) -f bin -w+error $(STKLST) -I apps/ -o $@ apps/missile/missile.asm
 	@echo "missile: $(call FILESIZE,$@) bytes"
 
@@ -10342,7 +10696,7 @@ glyphbn: $(BUILD)/glyphbn360.img
 # here ships, and `all` must not pay for it.
 $(BUILD)/mcbench.bin: apps/missile/missile.asm apps/missile/mcbench.inc \
                       apps/os88api.inc apps/os88ui.inc apps/os88gfx.inc \
-                      apps/os88alt.inc | $(BUILD)
+                      apps/os88alt.inc apps/os88fsxw.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -I apps/missile/ -DMC_BENCH \
 		$(if $(MCBFIRE),-DMC_BFIRE=$(MCBFIRE)) \
 		$(if $(MCDRNBUD),-DMC_DRNBUD=$(MCDRNBUD)) -o $@ \
@@ -11818,6 +12172,23 @@ $(BUILD)/gkdemo360.img: $(BUILD)/gkdemo.o88 tools/os88disk.py
 gkdemo: $(BUILD)/gkdemo.img $(BUILD)/gkdemo360.img
 .PHONY: gkdemo
 
+# XMASTREE's room compositor fixture (docs/XMASTREE-SPEC.md 3, 4, 7): a gate
+# package that composes tools/os88xmref.py's scenes with the production
+# apps/xmastree/xt_draw.inc and writes each band, plus pit_now timings, to
+# the disk it runs from; tests/xmastreedraw.py compares them with the model.
+$(eval $(call CC_PACKAGE,xmdraw,../tests/xmdraw))
+$(BUILD)/xmdraw.raw.asm: tests/xmdraw/xmdscript.h
+$(BUILD)/xmdraw.bin: apps/xmastree/xt_draw.inc apps/breadxt/draw.inc apps/os88pit.inc
+$(BUILD)/xmdraw.img: $(BUILD)/xmdraw.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 1440 $(BUILD)/xmdraw.o88
+	@python3 tools/os88disk.py --verify $@
+$(BUILD)/xmdraw360.img: $(BUILD)/xmdraw.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 360 $(BUILD)/xmdraw.o88
+	@python3 tools/os88disk.py --verify $@
+#> [Test] xmdraw :: XMASTREE's room compositor against tools/os88xmref.py, byte for byte, and its XT timings
+xmdraw: $(BUILD)/xmdraw.img $(BUILD)/xmdraw360.img
+.PHONY: xmdraw
+
 # The game kit's music player (SPEC.md 133.8) as a jukebox: GKMJUKE.O88 plays
 # every song and effect of Byteopoly's banks, so the player can be LISTENED
 # to on an AdLib/SB or the speaker before a game wires it. A gate package;
@@ -11836,6 +12207,26 @@ $(BUILD)/gkmjuke360.img: $(BUILD)/gkmjuke.o88 tools/os88disk.py
 #> [Test] gkmusdemo :: the game kit's music and effects player as a jukebox over Byteopoly's banks (SPEC.md 133.8)
 gkmusdemo: $(BUILD)/gkmjuke.img $(BUILD)/gkmjuke360.img
 .PHONY: gkmusdemo
+
+# XMJUKE: the game kit's SECOND player (GKM_V2, SPEC.md 133.8.6) as a jukebox
+# over XMASTREE's Holiday Radio library - a gate package, the Music lane's
+# instrument for hearing and capturing every route (tests/xmjuke).
+XMMUSSRC := $(wildcard apps/xmastree/music/*.xms) apps/xmastree/music/patches.txt \
+            apps/xmastree/music/sfx.txt tools/os88xmmus.py tools/os88gkmus.py
+$(eval $(call CC_PACKAGE,xmjuke,../tests/xmjuke,XMJUKE.OVL,$(BUILD)/XMJBANKS.BIN,part))
+$(BUILD)/XMJBANKS.BIN: $(XMMUSSRC) | $(BUILD)
+	python3 tools/os88xmmus.py build -o $@ --header apps/xmastree/music/xt_tracks.h
+$(BUILD)/xmjuke.raw.asm: apps/cc/gk.h apps/xmastree/music/xt_tracks.h apps/xmastree/xt_audio.c apps/xmastree/xt_audio.h
+$(BUILD)/xmjuke.bin: apps/cc/gkmus.inc apps/breadxt/draw.inc
+$(BUILD)/xmjuke.img: $(BUILD)/xmjuke.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 1440 $(BUILD)/xmjuke.o88
+	@python3 tools/os88disk.py --verify $@
+$(BUILD)/xmjuke360.img: $(BUILD)/xmjuke.o88 tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 360 $(BUILD)/xmjuke.o88
+	@python3 tools/os88disk.py --verify $@
+#> [Test] xmjuke :: the second gkmus player (GKM_V2) as a jukebox over XMASTREE's music, on its own disk
+xmjuke: $(BUILD)/xmjuke.img $(BUILD)/xmjuke360.img
+.PHONY: xmjuke
 
 # --- 2BASIC, a BASIC interpreter, and 2BRES, its resource editor (SPEC.md 132)
 # Contributed by techdistractions (github.com/techdistractions/2basic) and
@@ -12147,7 +12538,7 @@ RUNCPMDIR := $(BUILD)/runcpm-disk
 # so no later wave adds a file the build does not know.
 RUNCPMSRC := apps/runcpm/rcterm.c apps/runcpm/rccpm.c apps/runcpm/rcfs.c \
              apps/runcpm/rcabout.c
-RUNCPMINC := apps/runcpm/rcz80.inc apps/runcpm/rcmem.inc apps/runcpm/rcband.inc
+RUNCPMINC := apps/runcpm/rc8080.inc apps/runcpm/rcz80.inc apps/runcpm/rcmem.inc apps/runcpm/rcband.inc
 RUNCPMHOST := apps/runcpm/build.sh apps/runcpm/hosttest/os88.h \
               apps/runcpm/hosttest/rcuitest.c apps/runcpm/hosttest/rcfstest.c \
               apps/runcpm/hosttest/rcmemtest.asm \
@@ -12872,13 +13263,13 @@ $(BUILD)/arcade/INVSFX.PRT: apps/arcade/arcsfx.py
 	@mkdir -p $(BUILD)/arcade
 	python3 apps/arcade/arcsfx.py $@
 
-ARCADE_SRC := apps/arcade/arcade.asm apps/arcade/arcdefs.inc apps/arcade/arcpm.inc apps/arcade/arcqb.inc \
+ARCADE_SRC := apps/arcade/arcade.asm apps/os88joy.inc apps/arcade/arcdefs.inc apps/arcade/arcpm.inc apps/arcade/arcqb.inc \
               apps/arcade/arcimp.inc apps/os88inflate.inc apps/os88data.inc \
               apps/arcade/arcface.inc apps/arcade/arcopt.inc \
               apps/arcade/arc6502.inc apps/arcade/arcqbs.inc \
               apps/arcade/arcsnd.inc apps/arcade/arcland.inc drivers/sound/sndpkg.inc \
               apps/os88api.inc apps/os88parts.inc apps/os88partsbody.inc apps/os88rseq.inc apps/os88pit.inc \
-              apps/os88ui.inc apps/os88mega.inc
+              apps/os88ui.inc apps/os88mega.inc apps/os88fsxw.inc
 # WHAT SHIPS HAS NO ROM IN IT (docs/plans/ARCADE-RELEASE-PLAN.md 2.1): each
 # translated board's RECIPE (.rcp: its code with the ROM's bytes as holes,
 # and the fill list) and its PC table; Q*bert's N88 core. The ROMs are the
@@ -14021,7 +14412,7 @@ xt-lemmings: $(IMG360) $(BUILD)/lemmings360.img
 # os88disk.py has no long-name handling and fails hard rather than truncating.
 FROTZSRC := apps/frotz/frotz.asm apps/frotz/zbss.inc apps/frotz/zmem.inc \
             apps/frotz/ztext.inc apps/frotz/zobj.inc apps/frotz/zdict.inc \
-            apps/frotz/zwin.inc apps/frotz/zwin6.inc apps/frotz/zpic.inc \
+            apps/frotz/zwin.inc apps/frotz/zreader.inc apps/os88alt.inc apps/frotz/zwin6.inc apps/frotz/zpic.inc \
             apps/frotz/zsnd.inc apps/frotz/zio.inc apps/frotz/zexec.inc
 
 $(BUILD)/frotz.bin: $(FROTZSRC) apps/os88api.inc apps/os88ui.inc \
@@ -15646,8 +16037,11 @@ VIDDEMO_IMGS := $(foreach a,$(VIDDEMO_ADAPTERS),$(BUILD)/VIDDEMO-$(shell echo $(
 # has no network card. Its page in MEDIA goes with it - nothing else on the
 # disk opens a .HTM.
 VIDDEMO_CGA_OMIT = APPS:$(BUILD)/browser.o88 MEDIA:$(ZDATA)/BROWSER.HTM
+# The built-in wallpapers ($(SYSWALLARGS), SPEC.md 136.3) ride it as the
+# system disks carry them: the kernel here is kern_big with WALL.DRV, and
+# without them the Wallpaper page's gallery offers None alone.
 VIDDEMO_INSTALL = $(DRIVERS) $(SYSDOC) \
-	$(sort $(SYSAPPSARGS) $(SYSOPTIONALARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSLOGOARG) \
+	$(sort $(SYSAPPSARGS) $(SYSWALLARGS) $(SYSOPTIONALARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSLOGOARG) \
 	       $(FACESARG) $(SYSVIDARGS) \
 	       $(filter-out --folder SYSTEM/APPDATA,$(APPSARGS)))
 #> [Applications] viddemo :: the Video Player's demo hard disks, one per adapter
@@ -15680,7 +16074,7 @@ $(BUILD)/viddemo/%/system.cfg: $(BUILD)/video.o88 $(BUILD)/notepad.o88 \
 
 $(BUILD)/VIDDEMO-%-ST11R.VHD: $(BUILD)/mbr.bin $(BUILD)/boothd.bin $(KERNFILE) \
 	$(DRIVERS) $(SYSDOC) $(SYSAPPS) $(SYSOPTIONAL) $(SYSROOT) $(COREAPPS) $(SYSLOGO) \
-	$(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $$(APPS) $(PX_SAMPLES) \
+	$(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $$(APPS) $(PX_SAMPLES) $(SYSWALL) \
 	$$(BUILD)/viddemo/$$(shell echo $$* | tr A-Z a-z)/00-VIDS.TXT \
 	$$(BUILD)/viddemo/$$(shell echo $$* | tr A-Z a-z)/system.cfg \
 	$$(wildcard apps/video/demo/$$(shell echo $$* | tr A-Z a-z)/*.V88) \
@@ -15698,7 +16092,7 @@ $(BUILD)/VIDDEMO-%-ST11R.VHD: $(BUILD)/mbr.bin $(BUILD)/boothd.bin $(KERNFILE) \
 
 $(BUILD)/VIDDEMO-%-IDE.VHD: $(BUILD)/mbr.bin $(BUILD)/boothd.bin $(KERNFILE) \
 	$(DRIVERS) $(SYSDOC) $(SYSAPPS) $(SYSOPTIONAL) $(SYSROOT) $(COREAPPS) $(SYSLOGO) \
-	$(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $$(APPS) $(PX_SAMPLES) \
+	$(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $$(APPS) $(PX_SAMPLES) $(SYSWALL) \
 	$$(BUILD)/viddemo/$$(shell echo $$* | tr A-Z a-z)/00-VIDS.TXT \
 	$$(BUILD)/viddemo/$$(shell echo $$* | tr A-Z a-z)/system.cfg \
 	$$(wildcard apps/video/demo/$$(shell echo $$* | tr A-Z a-z)/*.V88) \
@@ -15731,7 +16125,7 @@ waverackhd: $(WRHD)
 	@ls -l $(WRHD)
 $(WRHD): $(BUILD)/mbr.bin $(BUILD)/boothd.bin $(KERNFILE) \
 	$(DRIVERS) $(SYSDOC) $(SYSAPPS) $(SYSOPTIONAL) $(SYSROOT) $(COREAPPS) $(SYSLOGO) \
-	$(FACES) $(FACELIC) $(LOGOVID) $$(APPS) $(WRDEMOWAVS) $(WRDEMO)/CREDITS.TXT \
+	$(FACES) $(FACELIC) $(LOGOVID) $$(APPS) $(WRDEMOWAVS) $(WRDEMO)/CREDITS.TXT $(SYSWALL) \
 	tools/wrsim.py tools/os88disk.py
 	rm -rf $(BUILD)/wrhd && mkdir -p $(BUILD)/wrhd/fx
 	python3 tools/wrsim.py --disk-fixtures $(BUILD)/wrhd
@@ -15764,7 +16158,7 @@ GBROMS ?=
 .PHONY: realdmghd
 realdmghd: $(BUILD)/mbr.bin $(BUILD)/boothd.bin $(KERNFILE) \
 	$(DRIVERS) $(SYSDOC) $(SYSAPPS) $(SYSROOT) $(COREAPPS) $(SYSLOGO) \
-	$(FACES) $(FACELIC) $(LOGOVID) $$(APPS) $(REALDMGDISK) \
+	$(FACES) $(FACELIC) $(LOGOVID) $$(APPS) $(REALDMGDISK) $(SYSWALL) \
 	tools/gbromdir.py tools/os88hdd.py
 	rm -rf $(BUILD)/realdmghd
 	mkdir -p $(BUILD)/realdmghd/games
@@ -16846,13 +17240,13 @@ $(BUILD)/emu.img: KMODDIR := $(EMUDIR)
 # one feature it was built for has not been given anything. build/vmmcfg is the
 # gate's own SYSTEM.CFG with bit 5 set, which is the absolute mouse's bit and
 # not its row number (drv_cfgbit), and it is reused verbatim rather than copied.
-$(BUILD)/emu.img: $(EMUDRIVERS) $(SYSAPPS) $(STIKAPPS) $(STIKNOTESTXT) $(SYSROOT) $(EMUINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) \
-                  $(FACES) $(FACELIC) $(BUILD)/vmmcfg/system.cfg \
+$(BUILD)/emu.img: $(EMUDRIVERS) $(SYSAPPS) $(SYSWIMP) $(STIKAPPS) $(STIKNOTESTXT) $(SYSROOT) $(EMUINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) \
+                  $(FACES) $(FACELIC) $(BUILD)/vmmcfg/system.cfg $(SYSWALL) \
                   tools/os88disk.py
 	@$(MAKE) BUILD=$(EMUDIR) KERN_EMU=1 $(EMUDIR)/boot.bin $(EMUDIR)/boothd.sys $(EMUDIR)/coldhma.sys
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(EMUDIR)/boot.bin --kernel $(EMUDIR)/$(KERNNAME) \
-		$(EMUDRIVERS) $(SYSAPPSARGS) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG) $(EMUINST) $(COREAPPSARGS) $(SYSDOC) \
+		$(EMUDRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG) $(EMUINST) $(COREAPPSARGS) $(SYSDOC) \
 		$(SYSLOGOARG) $(FACESARG) $(BUILD)/vmmcfg/system.cfg \
 		$(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
@@ -17160,7 +17554,8 @@ MEGAPKGS := $(MEGAAPPDIR)/video.o88 $(MEGAAPPDIR)/audio.o88 \
             $(MEGAAPPDIR)/pixel.o88 $(MEGAAPPDIR)/xtmp3.o88 \
             $(MEGAAPPDIR)/realdmg.o88 $(MEGAAPPDIR)/taskmgr.o88 \
             $(MEGAAPPDIR)/arcade.o88 $(MEGAAPPDIR)/win16.o88 \
-            $(MEGAAPPDIR)/sheet.o88 $(MEGAAPPDIR)/waverack.o88
+            $(MEGAAPPDIR)/sheet.o88 $(MEGAAPPDIR)/waverack.o88 \
+            $(MEGAAPPDIR)/wallimp.o88 $(MEGAAPPDIR)/install.o88
 MEGABASE = $(patsubst $(MEGAAPPDIR)/%,$(BUILD)/%,$(MEGAPKGS))
 # ...and the substitution, ONE IDIOM for every list a kern_mega disk names
 # (SMALLSUB's): the mega arm of any package that has one, everything else as
@@ -17244,19 +17639,19 @@ $(MEGAAPPDIR)/midirack.o88: $(MEGAAPPDIR)/midirack.bin $(BUILD)/mrfaces.bin tool
 	$(OS88PKG) $(MEGAAPPDIR)/midirack.bin -o $@ --part $(BUILD)/mrfaces.bin
 
 # ...and kern_mega's INSTALL (SPEC.md 117.10.2): the same source, asking the
-# mega tree. Not an arm in $(MEGAPKGS)'s sense - nothing in it is -DPKG_MEGA,
-# only the address differs - so it rides the system disks' roots by name
+# mega tree and naming matching software media. It rides the system disks'
+# roots by name.
 MEGAINST := $(MEGAAPPDIR)/install.o88
-$(MEGAAPPDIR)/install.bin: apps/install/install.asm apps/os88api.inc apps/os88ui.inc \
+$(MEGAAPPDIR)/install.bin: $(IN_SRC) apps/os88api.inc apps/os88ui.inc \
                            apps/os88dec.inc apps/os88link.inc apps/os88data.inc \
                            drivers/httpfs/hfpkg.inc drivers/net/netpkg.inc \
-                           apps/os88sock.inc apps/install/OS88VER.TXT | $(BUILD)
+                           apps/os88sock.inc apps/install/OS88VER.TXT Makefile | $(BUILD)
 	@mkdir -p $(MEGAAPPDIR)
 	$(NASM) -f bin -w+error --before "[map all $(MEGAAPPDIR)/install.map]" \
-		-I apps/ -I drivers/httpfs/ -I drivers/net/ -D"IN_REL='$(INREL)'" \
-		-D"IN_URL='$(INMEGAURL)'" -o $@ apps/install/install.asm
+		$(IN_INC) -D"IN_REL='$(INREL)'" \
+		-DPKG_MEGA -D"IN_URL='$(INMEGAURL)'" -o $@ apps/install/install.asm
 
-$(MEGAINST): $(MEGAAPPDIR)/install.bin tools/os88pkg.py $(PKGZSTAMP)
+$(MEGAAPPDIR)/install.o88: $(MEGAAPPDIR)/install.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(MEGAAPPDIR)/install.bin -o $@
 
 # XTMP3's arm (SPEC.md 121): the PC speaker's and the Covox's protected-mode
@@ -17378,7 +17773,7 @@ MEGASRC := $(KERNEL_SRC) $(KERNEL_INC) kerndos/kdos.asm $(KERNDOS_INC) \
 # bytes, which failed `mega-dispseam`'s private tree in a whole-tier soak -
 # and no budget binds a knob build (the KERN_BUDGET note above $(KNOBS))
 #> [Kernels] mega :: kern_mega (286+ protected mode) and its system and apps disks into build/megak/
-mega: $(BUILD)/mega.img $(BUILD)/mega120.img $(BUILD)/megaapps.img $(BUILD)/megaapps120.img \
+mega: $(BUILD)/mega.img $(BUILD)/mega120.img $(MEGASETUPIMGS) $(BUILD)/megaapps.img $(BUILD)/megaapps120.img \
       $(BUILD)/megawin16.img $(BUILD)/megawin16-120.img $(BUILD)/megaxtmp3.img $(BUILD)/megaxtmp3-120.img \
       $(BUILD)/arcrelmega.img $(BUILD)/arcrelmega120.img \
       $(BUILD)/kernel.bin tests/megaseg.txt tools/os88megaseg.py
@@ -17406,43 +17801,46 @@ MEGATOOLSARGS = SYSTEM:$(BUILD)/syscheck.o88 SYSTEM:$(MEGADIR)/fscheck.drv
 # on every big build, so kern_mega's disks take it from there like the rest.
 # The guard is what this list used to be: a mega disk that silently shipped
 # without the driver would pass every check and have no PCI card in it.
+# LIGHTPEN.DRV is filtered out: kern_mega has no pen row (SPEC.md 9.17).
 MEGADRIVERS = $(if $(filter $(BUILD)/pciether.drv,$(DRIVERS)),,$(error \
     MEGADRIVERS expects $(BUILD)/pciether.drv in DRIVERS - SPEC.md 125.6))$(filter-out \
-    %/coldhma.sys %/xmem.drv,$(DRIVERS))
-$(BUILD)/mega.img: KMODDIR := $(MEGADIR)
+    %/coldhma.sys %/xmem.drv %/lightpen.drv,$(DRIVERS))
+$(BUILD)/mega.img $(MEGASETUPIMG): KMODDIR := $(MEGADIR)
+# The ordinary images assemble the shared kernel/boot/DOS inputs; the setup
+# twins wait for that build and reuse its outputs.
+$(MEGASETUPIMG): $(BUILD)/mega.img
 #
 # **ITS DOS.O88 IS kern_mega's OWN** - the same sources assembled with -DDOS_MEGA and kern_dos with
 # -DKD_MEGA, into $(MEGADIR)/kdos/, so the shipped $(SYSROOT) stays
 # byte-identical and a copy carried to the other kernel refuses in a sentence.
-$(BUILD)/mega.img: $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
-                   $(FACES) $(FACELIC) tools/os88disk.py $(MEGASRC)
-	@$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot.bin $(MEGADIR)/boothd.sys \
-		$(MEGADIR)/kdos/DOS.O88
-	@$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88
+$(BUILD)/mega.img $(MEGASETUPIMG): $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS) $(SYSWIMP)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
+                   $(FACES) $(FACELIC) $(SYSWALL) tools/os88disk.py $(MEGASRC)
+	@$(if $(SETUPARG),:,$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot.bin $(MEGADIR)/boothd.sys $(MEGADIR)/kdos/DOS.O88)
+	@$(if $(SETUPARG),:,$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88)
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(MEGADIR)/boot.bin --kernel $(MEGADIR)/$(KERNNAME) \
-		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
-		$(SYSLOGOARG) $(FACESARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
+		$(SYSLOGOARG) $(FACESARG) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # ...and the 1.2MB 5.25" HD twin (kern_mega's
 # system disk is 1.2MB and 1.44MB only - every machine that can run it has an
 # AT's 500 kbps controller, and a 360KB or 720KB disk would leave a protected-
 # mode program no room). The same files; its own boot sector, 15 spt being a
 # different track (build/boot120.bin's rule)
-$(BUILD)/mega120.img: KMODDIR := $(MEGADIR)
+$(BUILD)/mega120.img $(MEGASETUP120): KMODDIR := $(MEGADIR)
+$(MEGASETUP120): $(BUILD)/mega120.img
 # ORDER-ONLY on the 1.44MB disk: both recipes run a sub-make into the same
 # $(MEGADIR), and two of them at once under -j race on one DOS.O88 (os88pkg
 # reading a file the other is still writing reads it as 0 bytes)
 $(BUILD)/mega120.img: | $(BUILD)/mega.img
-$(BUILD)/mega120.img: $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
-                   $(FACES) $(FACELIC) tools/os88disk.py $(MEGASRC)
-	@$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot120.bin $(MEGADIR)/boothd.sys \
-		$(MEGADIR)/kdos/DOS.O88
-	@$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88
+$(BUILD)/mega120.img $(MEGASETUP120): $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS) $(SYSWIMP)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
+                   $(FACES) $(FACELIC) $(SYSWALL) tools/os88disk.py $(MEGASRC)
+	@$(if $(SETUPARG),:,$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot120.bin $(MEGADIR)/boothd.sys $(MEGADIR)/kdos/DOS.O88)
+	@$(if $(SETUPARG),:,$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88)
 	python3 tools/os88disk.py -o $@ --size 1200 \
 		--boot $(MEGADIR)/boot120.bin --kernel $(MEGADIR)/$(KERNNAME) \
-		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
-		$(SYSLOGOARG) $(FACESARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
+		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
+		$(SYSLOGOARG) $(FACESARG) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # MEGACDTEST - kern_mega's CD-ROM machine disks (SPEC.md 119.7):
 # build/mega.img's files with a SYSTEM.CFG that wants SOUND.DRV (bit
@@ -17631,7 +18029,7 @@ $(SMALLAPPDIR)/notepad.bin: apps/notepad/notepad.asm apps/os88api.inc apps/os88k
 $(SMALLAPPDIR)/notepad.o88: $(SMALLAPPDIR)/notepad.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(SMALLAPPDIR)/notepad.bin -o $@
 
-$(SMALLAPPDIR)/paint.bin: apps/paint/paint.asm apps/os88api.inc \
+$(SMALLAPPDIR)/paint.bin: apps/paint/paint.asm apps/os88gfx.inc apps/os88api.inc \
                           apps/os88ui.inc $(SBSTAMP) | $(BUILD)
 	@mkdir -p $(SMALLAPPDIR)
 	$(NASM) -f bin -w+error -I apps/ -DAPP_SMALL $(PKGSBDEF) -o $@ \
@@ -17674,7 +18072,7 @@ $(SMALLAPPDIR)/solitair.o88: $(SMALLAPPDIR)/solitair.bin tools/os88pkg.py $(PKGZ
 $(SMALLAPPDIR)/tank.bin: apps/tank/tank.asm apps/tank/tkraster.inc apps/os88dec.inc \
                          apps/tank/tktmpl.inc \
                          apps/tank/tk3d.inc apps/tank/tkgame.inc \
-                         apps/tank/tkattr.inc apps/tank/tkhs.inc apps/os88data.inc \
+                         apps/tank/tkattr.inc apps/tank/tkhs.inc apps/os88data.inc apps/os88fsxw.inc \
                          apps/tank/tksin.inc apps/tank/tkridge.inc \
                          apps/tank/tktan.inc apps/tank/tknib.inc \
                          apps/tank/tkover.inc apps/tank/tklogo.inc \
@@ -19437,13 +19835,21 @@ $(GAMES2IMG360): $(GAMES2360) tools/os88disk.py
 # SPEC.md 62) and OS88CZ.COM (the split set's, 20.17.4) - go in SYSTEM/DOS/,
 # network360's convention and for its reason: a .COM at the root invites a
 # double-click on a machine it is not for. OS88NET.COM left apps360.img for
-# this disk; OS88CZ.COM had never fitted that one.
-UTIL_PKGS := $(BUILD)/syscheck.o88 $(BUILD)/redline.o88 $(BUILD)/taskmgr.o88
+# this disk; OS88CZ.COM had never fitted that one. WALLIMP (SPEC.md 136.12.8,
+# D15) is the fourth package at the root, beside WALLPAPR\: the 360KB system
+# disk has no room for it, and the Control Panel's Browse finds it here.
+UTIL_PKGS := $(BUILD)/syscheck.o88 $(BUILD)/redline.o88 $(BUILD)/taskmgr.o88 \
+             $(BUILD)/wallimp.o88
 UTIL_FSCK := $(FSCKMOD)
 UTIL_DOS := $(APPS_DOS) $(APPS_DOSCZ)
-UTIL360 := $(UTIL_PKGS) $(UTIL_FSCK) $(UTIL_DOS)
-UTILARGS360 := $(UTIL_PKGS) $(UTIL_FSCK) \
+# ...and README.TXT, the system manual, for the 360KB pair (SPEC.md 136.10.3,
+# the owner's D17 of 2026-11-30): on the 360KB system disk its 16 clusters are
+# what DESKWALL.WAL and SYSTEM.CFG need to be saved at all. The 720KB, 1.2MB
+# and 1.44MB system disks keep it at their root.
+UTIL360 := $(UTIL_PKGS) $(UTIL_FSCK) $(UTIL_DOS) $(UTILWALL360) $(SYSDOC)
+UTILARGS360 := $(UTIL_PKGS) $(UTIL_FSCK) $(SYSDOC) \
                $(addprefix SYSTEM/DOS:,$(UTIL_DOS)) \
+               $(addprefix WALLPAPR:,$(UTILWALL360)) \
                $(MEDIAFOLDER) $(APPDATAFOLDER)
 
 $(UTILIMG360): $(UTIL360) tools/os88disk.py
@@ -20076,8 +20482,15 @@ LIVEISO := $(BUILD)/os8088.iso
 # desktop whose Wire zone opened nothing. Derived as the difference between
 # the two lists, so a second SYSAPPS package lands here the day it lands
 # there and neither list is edited twice.
+# THE BUILT-IN WALLPAPERS (SPEC.md 136.3) are the same case one step over:
+# system-disk DATA rather than a package, so neither $(ALLAPPSARGS) nor the
+# SYSAPPS difference above carried them, and the Wallpaper page's gallery on
+# the live USB, CD and the browser's image offered None alone while WALL.DRV
+# and WALLIMP.O88 rode the volume. $(SYSWALLARGS) is the floppies' own list,
+# so a seventh design lands here the day it lands there.
 LIVESYSARGS := $(addprefix SYSTEM:,$(filter-out $(APPSYS),$(SYSAPPS))) \
-               $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG)
+               $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSWIMPARGS) \
+               $(SYSWALLARGS)
 # THE FOUR PACKAGES THAT RIDE NO FLOPPY, AND THE DOCUMENTS MEDIA/ LACKED.
 # RECORDER (SPEC.md 35.1), HELLO (27.0), PACMAN (89) and SCRIBE (95) are built
 # by `all` and shipped nowhere, and every one of those decisions is an argument
@@ -20129,8 +20542,14 @@ LIVESYSARGS := $(addprefix SYSTEM:,$(filter-out $(APPSYS),$(SYSAPPS))) \
 # live volume to them. XTMP3.O88 itself arrives through $(APPS_TOOLS) in
 # $(ALLAPPSARGS); the songs are not there, MIDIRack's songs' reason - the
 # everything-floppy's RunCPM fill would pay for them.
-LIVEPKGDEPS := $(SYSOPTIONAL) $(BUILD)/recorder.o88 $(BUILD)/hello.o88 \
+# XMASTREE/ on the live media carries the program and EVERY content file, so a
+# live volume is a complete installation (the packs are named here by hand
+# because the XMASTREE block that defines XMPACKS comes later in this file).
+XMLIVEFILES := $(addprefix $(BUILD)/xmastree/,XMBASE.XPK XMROOM1.XPK XMROOM2.XPK XMMONO.XPK) \
+               $(BUILD)/xmastree/XMCGA.XPK $(BUILD)/xmascga.o88
+LIVEPKGDEPS := $(SYSOPTIONAL) $(SYSWIMP) $(SYSWALL) $(BUILD)/recorder.o88 $(BUILD)/hello.o88 \
                $(BUILD)/byteoply.o88 $(TWOBROOT) $(TWOBDATA) \
+               $(BUILD)/xmastree.o88 apps/xmastree/HELP.TXT $(XMLIVEFILES) \
                $(SCRIBEDISK) $(MEDIA_EXTRA) $(MIDISONGS) $(XTMP3MP3) \
                $(WRDEMOWAVS) \
                $(PX_SAMPLES)
@@ -20139,6 +20558,7 @@ LIVEPKGDEPS := $(SYSOPTIONAL) $(BUILD)/recorder.o88 $(BUILD)/hello.o88 \
 # name, so the ten pictures are here once and not twice.
 LIVEPKGARGS := $(addprefix APPS:,$(BUILD)/recorder.o88 $(BUILD)/hello.o88) \
                $(addprefix BYTEOPLY:,$(BUILD)/byteoply.o88) \
+               $(addprefix XMASTREE:,$(BUILD)/xmastree.o88 apps/xmastree/HELP.TXT $(XMLIVEFILES)) \
                $(TWOBLIVEARGS) \
                $(addprefix SCRIBE:,$(SCRIBEDISK)) \
                $(addprefix MEDIA:,$(MEDIA_EXTRA) $(XTMP3MP3) $(WRDEMOWAVS)) \
@@ -20251,6 +20671,25 @@ ifeq ($(KNOBS),)
 test-fast: $(if $(wildcard $(USBIMG)),$(USBIMG))
 endif
 
+# The live tree supplies the full-size story, CP/M and artwork collections.
+# These release-disk extras sit beside their software in the installed layout.
+SETUP_EXTRAS := $(addprefix VBATTLE:$(BUILD)/,vbattle.o88 vbattled.o88 BATTLE.VBT \
+                    vbvga/BATTLEV.VBT vbherc/BATTLEH.VBT) \
+                BORATYPE:apps/boratype/HELP.TXT DOCS/1942:apps/1942/README.TXT \
+                MEDIA:$(WRDEMO)/CREDITS.TXT WEAVE:$(BUILD)/wcat/1440/CATALOG.TXT
+SETUPDISK_TOOLS := tools/os88setupdisk.py tools/os88disk.py tools/os88ship.py \
+                   tools/os88fat.py tools/os88httpdrv.py tools/os88nettree.py \
+                   tools/os88lnk.py tools/os88flush.py
+$(SETUPUSB): $(SETUPIMG) $(APPSIMG)
+$(SETUPUSB): SETUP_BASE := $(SETUPIMG) --apps $(APPSIMG)
+$(MEGASETUPUSB): $(MEGASETUPIMG) $(BUILD)/megaapps.img $(MEGAPKGS)
+$(MEGASETUPUSB): SETUP_BASE := $(MEGASETUPIMG) --apps $(BUILD)/megaapps.img
+$(MEGASETUPUSB): SETUP_VARIANTS := $(addprefix --variant ,$(MEGAPKGS))
+$(SETUPUSB) $(MEGASETUPUSB): $(USBIMG) $(BUILD)/mbr.bin $(SETUPDISK_TOOLS) \
+                              $(foreach f,$(SETUP_EXTRAS),$(word 2,$(subst :, ,$(f))))
+	python3 tools/os88setupdisk.py -o $@ --setup $(SETUP_BASE) --live $(USBIMG) \
+		--mbr $(BUILD)/mbr.bin $(SETUP_VARIANTS) $(SETUP_EXTRAS)
+
 # --- THE BROWSER'S IMAGE: THE SAME VOLUME ON kern_emu (SPEC.md 80.7) ----------
 # build/os8088-emu-usb.img is $(USBIMG) with three things changed and nothing
 # else: the kernel and its two boot sectors are $(EMUDIR)'s, the drivers are
@@ -20286,8 +20725,12 @@ $(EMUUSBIMG): LIVEKDIR := $(EMUDIR)
 # ...and kern_big's INSTALL out, kern_emu's $(EMUINST) in (SPEC.md 117.10.2)
 $(EMUUSBIMG): LIVENOTOOLS = $(SYSTOOLSARGS) $(SYSINST)
 $(EMUUSBIMG): LIVEDRVS = $(EMUDRIVERS) $(BUILD)/webcfg/system.cfg $(EMUINST)
+# ...and $(EMUDIR)/coldhma.sys, which $(EMUDRIVERS) names (HMAIMG, through
+# KMODDIR) and every other kern_emu sub-make here builds: without it a tree
+# that had not run `make emu` first failed with 'cannot read coldhma.sys'.
 $(EMUUSBIMG): LIVESUB = $(MAKE) BUILD=$(EMUDIR) KERN_EMU=1 \
-                        $(EMUDIR)/mbr.bin $(EMUDIR)/boothd.sys $(EMUDIR)/boot.bin
+                        $(EMUDIR)/mbr.bin $(EMUDIR)/boothd.sys $(EMUDIR)/boot.bin \
+                        $(EMUDIR)/coldhma.sys
 $(EMUUSBIMG): $(KERNEL_SRC) $(KERNEL_INC) $(BUILD)/vmmouse.drv \
               $(BUILD)/webcfg/system.cfg $(EMUINST)
 
@@ -20475,6 +20918,7 @@ $(BUILD)/livepayload.txt: Makefile livepayload-force | $(BUILD)
 	@{ printf 'LIVEARGS %s\n' $(LIVEARGS); \
 	   printf 'ALLAPPSARGS %s\n' $(ALLAPPSARGS); \
 	   printf 'LIVESYSARGS %s\n' $(LIVESYSARGS); \
+	   printf 'SYSWALLARGS %s\n' $(SYSWALLARGS); \
 	   printf 'LIVEPKGARGS %s\n' $(LIVEPKGARGS); \
 	   printf 'MEDIA_EXTRA %s\n' $(MEDIA_EXTRA); \
 	   printf 'APPSARGS %s\n' $(APPSARGS); } > $@.tmp
@@ -20482,8 +20926,12 @@ $(BUILD)/livepayload.txt: Makefile livepayload-force | $(BUILD)
 
 # Discover built images and attached floppy/USB/CD media without building.
 .PHONY: imager
+# The macOS writer reads diskutil's plist output. A third-party Python with
+# missing expat bindings cannot inventory devices, so try the system Python.
 imager:
-	@python3 tools/os88imager.py --images "$(BUILD)"
+	@imager_py=python3; \
+	if ! "$$imager_py" -c 'import plistlib' >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then imager_py=/usr/bin/python3; fi; \
+	exec "$$imager_py" tools/os88imager.py --offer-build --images "$(BUILD)"
 
 # `make combo` -> build/combo.img: ONE 360KB bootable disk with the system,
 # every application AND the four benchmarks on it.
@@ -22417,7 +22865,7 @@ $(BUILD)/1942art.inc $(N1942BANKS): $(BUILD)/.1942assets
 	@test -f $@ || python3 tools/1942assets.py -o $(BUILD) $(if $(N1942_ROM),--rom "$(N1942_ROM)")
 $(BUILD)/1942front.inc: tools/1942front.py tools/os88lz.py apps/1942/art/splash.json apps/1942/art/sprites.json | $(BUILD)
 	python3 tools/1942front.py -o $(BUILD)
-$(BUILD)/1942.bin: apps/1942/1942.asm apps/1942/front.inc $(BUILD)/1942front.inc apps/1942/game.inc apps/1942/campaign.inc apps/1942/motion.inc apps/1942/audio.inc apps/1942/pcm.inc apps/1942/video.inc apps/1942/scroll.inc $(BUILD)/1942art.inc apps/os88api.inc apps/os88ui.inc apps/os88parts.inc apps/os88partsbody.inc apps/os88rseq.inc
+$(BUILD)/1942.bin: apps/1942/1942.asm apps/1942/front.inc $(BUILD)/1942front.inc apps/1942/game.inc apps/1942/campaign.inc apps/1942/motion.inc apps/1942/audio.inc apps/1942/pcm.inc apps/1942/video.inc apps/1942/scroll.inc $(BUILD)/1942art.inc apps/os88api.inc apps/os88ui.inc apps/os88fsxw.inc apps/os88joy.inc apps/os88parts.inc apps/os88partsbody.inc apps/os88rseq.inc
 	$(NASM) -f bin -w+error -I apps/ -I apps/1942/ -I $(BUILD)/ -l $(BUILD)/1942.lst -o $@ $<
 # EVERY PART IS OP_COMP | OP_LAZY, packed lz4 by os88pkg.py (SPEC.md 101.2),
 # so one file serves every geometry - and the 360KB disk no longer leaves the
@@ -22638,7 +23086,7 @@ excitebikeload: excitebikedisk $(BUILD)/os8088-360.img
 # SHIPS through APPS_GAMES; `isotrondisk` is its own floppy in all four
 # geometries, carrying the package and its README.
 .PHONY: isotron isotrondisk isotrontest
-$(BUILD)/isotron.bin: apps/isotron/isotron.asm apps/isotron/itrules.inc apps/isotron/itai.inc apps/isotron/itinput.inc apps/isotron/ittest.inc apps/isotron/itcanvas.inc apps/isotron/itwin.inc apps/isotron/itfs.inc apps/isotron/itsweep.inc apps/isotron/itsnd.inc apps/os88api.inc apps/os88ui.inc apps/os88alt.inc apps/os88pit.inc | $(BUILD)
+$(BUILD)/isotron.bin: apps/isotron/isotron.asm apps/isotron/itrules.inc apps/isotron/itai.inc apps/isotron/itinput.inc apps/isotron/ittest.inc apps/isotron/itcanvas.inc apps/isotron/itwin.inc apps/isotron/itfs.inc apps/isotron/itsweep.inc apps/isotron/itsnd.inc apps/os88api.inc apps/os88ui.inc apps/os88alt.inc apps/os88pit.inc apps/os88fsxw.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -I apps/isotron/ -l $(BUILD)/isotron.lst -o $@ $<
 
 $(BUILD)/isotron.o88: $(BUILD)/isotron.bin tools/os88pkg.py $(PKGZSTAMP)
@@ -22762,7 +23210,7 @@ PIXEL_SRC := apps/pixel/pixel.asm apps/pixel/pxui.inc apps/pixel/pxicons.inc \
              apps/os88ui.inc apps/os88parts.inc apps/os88partsbody.inc apps/os88rseq.inc \
              apps/os88rseq.inc apps/os88gfx.inc apps/pixel/pxmaster.inc \
              apps/pixel/pxpump.inc apps/pixel/pxsimple.inc \
-             apps/pixel/pxview.inc apps/pixel/pxbayer.inc apps/pixel/pxt1.inc \
+             apps/pixel/pxview.inc apps/pixel/pxatview.inc apps/pixel/pxatkinson.inc apps/pixel/pxbayer.inc apps/pixel/pxt1.inc \
              apps/pixel/pxqtab.inc apps/pixel/pxrec.inc \
              apps/pixel/pxfolder.inc \
              apps/pixel/pxfull.inc apps/pixel/pxfs.inc \
@@ -22804,7 +23252,7 @@ $(BUILD)/pxsimp.bin: apps/pixel/pxsimp.asm apps/pixel/pxpart.inc \
 # THE FULL-SCREEN PART (SPEC.md 106.23), linked the same way: every full-
 # screen mode's renderer and colours, held only while the screen is PiXEL's
 $(BUILD)/pxfull.bin: apps/pixel/pxfull.asm apps/pixel/pxpart.inc \
-                     apps/pixel/pxfs.inc apps/pixel/pxrec.inc \
+                     apps/pixel/pxfs.inc apps/pixel/pxrec.inc apps/pixel/pxatkinson.inc \
                      apps/os88api.inc $(BUILD)/pxlink.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -I apps/pixel/ -I $(BUILD)/ -o $@ apps/pixel/pxfull.asm
 # THE EDIT AND WRITE PARTS (SPEC.md 106.24), linked the same way: Image's
@@ -22877,7 +23325,7 @@ $(MEGAAPPDIR)/pxpng.bin: $(BUILD)/pxpng.bin apps/pixel/pxpng.asm apps/pixel/pxpa
 $(MEGAAPPDIR)/pxsimp.bin: $(BUILD)/pxsimp.bin apps/pixel/pxsimp.asm apps/pixel/pxpart.inc $(PIXEL_PLANS) $(MEGAAPPDIR)/pxlink.inc | $(BUILD)
 	@mkdir -p $(MEGAAPPDIR)
 	$(NASM) -f bin -w+error -I apps/ -I apps/pixel/ -I $(MEGAAPPDIR)/ -I $(BUILD)/ -DPKG_MEGA -o $@ apps/pixel/pxsimp.asm
-$(MEGAAPPDIR)/pxfull.bin: $(BUILD)/pxfull.bin apps/pixel/pxfull.asm apps/pixel/pxpart.inc apps/pixel/pxfs.inc apps/pixel/pxrec.inc apps/os88api.inc $(BUILD)/pxlink.inc $(MEGAAPPDIR)/pxlink.inc | $(BUILD)
+$(MEGAAPPDIR)/pxfull.bin: $(BUILD)/pxfull.bin apps/pixel/pxfull.asm apps/pixel/pxpart.inc apps/pixel/pxfs.inc apps/pixel/pxrec.inc apps/pixel/pxatkinson.inc apps/os88api.inc $(BUILD)/pxlink.inc $(MEGAAPPDIR)/pxlink.inc | $(BUILD)
 	@mkdir -p $(MEGAAPPDIR)
 	$(NASM) -f bin -w+error -I apps/ -I apps/pixel/ -I $(MEGAAPPDIR)/ -I $(BUILD)/ -DPKG_MEGA -o $@ apps/pixel/pxfull.asm
 $(MEGAAPPDIR)/pxedit.bin: $(BUILD)/pxedit.bin apps/pixel/pxedit.asm apps/pixel/pxpart.inc apps/pixel/pxed.inc apps/pixel/pxrec.inc apps/pixel/pxqtab.inc apps/pixel/pxgam.inc apps/pixel/pxsvc.inc apps/os88api.inc $(BUILD)/pxlink.inc $(MEGAAPPDIR)/pxlink.inc | $(BUILD)
@@ -22895,6 +23343,32 @@ PIXEL_MEGAPARTS := $(BUILD)/pxhelp.bin $(MEGAAPPDIR)/pxgif.bin $(MEGAAPPDIR)/pxp
                    $(BUILD)/pixart.bin
 $(MEGAAPPDIR)/pixel.o88: $(MEGAAPPDIR)/pixel.bin $(PIXEL_MEGAPARTS) tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $(MEGAAPPDIR)/pixel.bin -o $@ $(addprefix --part ,$(PIXEL_MEGAPARTS))
+
+# WALLIMP's arm (SPEC.md 136.12.8): the package assembled -DPKG_MEGA (the
+# image comes out byte-identical - nothing in it is kern_mega's - but the
+# host block gains px_hrun, which the arm's PX_TAILAT names) and the two
+# decoder parts with it, whose stores into their own words go through
+# PXP_SELF rather than faulting through CS (apps/pixel/pxpart.inc's PXSW)
+$(MEGAAPPDIR)/wallimp.bin: $(BUILD)/wallimp.bin $(WIMPSRC) $(BUILD)/wimp/wicube.inc | $(BUILD)
+	@mkdir -p $(MEGAAPPDIR)/wimp
+	$(NASM) -f bin -w+error -I $(BUILD)/wimp/ -I apps/ -I apps/pixel/ -DPKG_MEGA \
+	        --before "[map all $(MEGAAPPDIR)/wallimp.map]" -o $@ apps/wallimp/wallimp.asm
+$(MEGAAPPDIR)/wimp/pxlink.inc: $(MEGAAPPDIR)/wallimp.bin tools/brpxlink.py
+	python3 tools/brpxlink.py --block wi_pxhost wi_pxhend \
+	        $(MEGAAPPDIR)/wallimp.map $(MEGAAPPDIR)/wallimp.bin -o $@
+$(MEGAAPPDIR)/wimppng.bin: $(BUILD)/wimppng.bin apps/pixel/pxpng.asm $(WIMPPXSRC) \
+                           $(MEGAAPPDIR)/wimp/pxlink.inc
+	$(NASM) -f bin -w+error -DPXP_BG=170 -DPKG_MEGA -I $(MEGAAPPDIR)/wimp/ -I apps/ \
+	        -I apps/pixel/ -o $@ apps/pixel/pxpng.asm
+$(MEGAAPPDIR)/wimpjpeg.bin: $(BUILD)/wimpjpeg.bin apps/pixel/pxjpeg.asm \
+                            apps/pixel/pxhmore.inc $(WIMPPXSRC) \
+                            $(MEGAAPPDIR)/wimp/pxlink.inc
+	$(NASM) -f bin -w+error -DPXP_BG=170 -DPKG_MEGA -I $(MEGAAPPDIR)/wimp/ -I apps/ \
+	        -I apps/pixel/ -o $@ apps/pixel/pxjpeg.asm
+$(MEGAAPPDIR)/wallimp.o88: $(MEGAAPPDIR)/wallimp.bin $(MEGAAPPDIR)/wimppng.bin \
+                           $(MEGAAPPDIR)/wimpjpeg.bin tools/os88pkg.py $(PKGZSTAMP)
+	$(OS88PKG) $(MEGAAPPDIR)/wallimp.bin -o $@ \
+	        --part $(MEGAAPPDIR)/wimppng.bin --part $(MEGAAPPDIR)/wimpjpeg.bin
 
 # `make pixeldisk`: PiXEL and its gallery, in all four geometries, REDLINE's
 # shape. The package at the root, the pictures in PICTURES/ - the folder
@@ -22995,7 +23469,7 @@ $(BUILD)/wireflet360.img: $(BUILD)/wireflet.o88 apps/wirefleet/README.TXT tools/
 vbattle: $(BUILD)/vbattle.o88 $(BUILD)/BATTLE.VBT
 $(BUILD)/vbattle.bin: apps/vbattle/vbattle.asm apps/vbattle/vbrules.inc apps/vbattle/vbgame.inc \
                       apps/vbattle/vbloop.inc apps/vbattle/vbhold.inc apps/vbattle/vbcache.inc apps/vbattle/vbinp.inc apps/vbattle/vbbm.inc \
-                      apps/vbattle/vbband.inc apps/video/vdec.inc apps/os88la.inc apps/os88ub.inc apps/os88api.inc apps/os88ui.inc | $(BUILD)
+                      apps/vbattle/vbband.inc apps/video/vdec.inc apps/os88la.inc apps/os88ub.inc apps/os88api.inc apps/os88ui.inc apps/os88fsxw.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -l $(BUILD)/vbattle.lst -o $@ $<
 $(BUILD)/vbattle.o88: $(BUILD)/vbattle.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $< -o $@
@@ -23005,7 +23479,7 @@ $(BUILD)/vbattle.o88: $(BUILD)/vbattle.bin tools/os88pkg.py $(PKGZSTAMP)
 $(BUILD)/vbattled.bin: apps/vbattle/vbattle.asm apps/vbattle/vbprof.inc apps/vbattle/vbrules.inc \
                        apps/vbattle/vbgame.inc apps/vbattle/vbloop.inc apps/vbattle/vbhold.inc apps/vbattle/vbcache.inc \
                        apps/vbattle/vbinp.inc apps/vbattle/vbbm.inc apps/vbattle/vbband.inc apps/video/vdec.inc \
-                       apps/os88la.inc apps/os88ub.inc apps/os88api.inc apps/os88real.inc apps/os88ui.inc | $(BUILD)
+                       apps/os88la.inc apps/os88ub.inc apps/os88api.inc apps/os88real.inc apps/os88ui.inc apps/os88fsxw.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -DVB_DIAG -o $@ apps/vbattle/vbattle.asm
 $(BUILD)/vbattled.o88: $(BUILD)/vbattled.bin tools/os88pkg.py $(PKGZSTAMP)
 	$(OS88PKG) $< -o $@
@@ -23121,7 +23595,7 @@ $(BUILD)/wirerena360.img: $(BUILD)/wirerena.o88 tools/os88disk.py
 wireball-pair:
 	python3 tools/wireball-pair.py
 wireball: $(BUILD)/wireball.o88
-$(BUILD)/wireball.bin: apps/wireball/wireball.asm apps/wireball/wblink.inc apps/wireball/wbgame.inc apps/wireball/wbsound.inc apps/wireball/wbvideo.inc apps/wireball/wbfront.inc apps/wireball/art/wbfront.inc apps/os88api.inc apps/os88ui.inc | $(BUILD)
+$(BUILD)/wireball.bin: apps/wireball/wireball.asm apps/wireball/wblink.inc apps/wireball/wbgame.inc apps/wireball/wbsound.inc apps/wireball/wbvideo.inc apps/wireball/wbfront.inc apps/wireball/art/wbfront.inc apps/os88api.inc apps/os88ui.inc apps/os88joy.inc | $(BUILD)
 	$(NASM) -f bin -w+error -I apps/ -l $(BUILD)/wireball.lst -o $@ $<
 $(BUILD)/wireball.o88: $(BUILD)/wireball.bin tools/os88pkg.py $(PKGZSTAMP) $(PKGZBSTAMP)
 	$(OS88PKGB) $< -o $@
@@ -23864,7 +24338,7 @@ $(BUILD)/diskmut.o88: $(BUILD)/diskmut.bin tools/os88pkg.py
 $(BUILD)/diskmut.img: $(BUILD)/diskmut.o88 tests/diskmut/old.txt tests/diskmut/leaf.txt tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 360 --folder CASE/EMPTY \
 		CASE:$(BUILD)/diskmut.o88 CASE:tests/diskmut/old.txt CASE/TREE/CHILD:tests/diskmut/leaf.txt
-#> [Gate disks] diskmuttest :: directory mutations, target restoration and missing-module refusals
+#> [Gate disks] diskmuttest :: directory mutations, target restoration and the tree's missing-module refusal
 .PHONY: diskmuttest
 diskmuttest: $(BUILD)/diskmut.img
 
@@ -23927,3 +24401,126 @@ boratypepcmdisk: boratype
 	python3 tools/os88disk.py -o $(BUILD)/boratype-sb.img --size 1440 $(BUILD)/boratype.o88 apps/boratype/HELP.TXT $(BUILD)/boratype-local-audio/BTAUDIO.IDX $(BUILD)/boratype-local-audio/BTMUSIC.BTA $(BUILD)/boratype-local-audio/BTCLIPS.BTA --folder SYSTEM/APPDATA
 	python3 tools/os88disk.py --verify $(BUILD)/boratype-sb.img
 .PHONY: boratype boratypedisk boratypebundle boratypepcmdisk
+
+# ==== XMASTREE: Christmas Tree Decorator (SPEC.md 140, docs/XMASTREE-SPEC.md) ====
+# Lead-owned block: every xmastree rule lives between this banner and the END
+# banner below; the lanes' rules (packs, thumbnails, decoration banks, bundle,
+# host harnesses) are added inside it by the lead. Parts in TABLE order
+# (apps/xmastree/xmastree.asm): 0 XTCORE.BIN and 1 XTSOUND.BIN eager, then the
+# overlay as a part (`part`), then the lazy rows (none yet: the sixth argument).
+# On the LIVE media, not $(ALLAPPSARGS): $(LIVEPKGDEPS)/$(LIVEPKGARGS) carry
+# XMASTREE/ (Byteopoly's precedent, SPEC.md 80.6). Its room and tree packs
+# will not fit beside RunCPM's fill on the 1.2MB everything-floppy, which
+# os88allapps.py refuses a folder larger than one floppy anyway.
+XTLAZYPARTS := $(addprefix $(BUILD)/,XTDECC.BIN XTDECR.BIN XTDECM.BIN XTTHR1.BIN XTTHR2.BIN XTTHT1.BIN XTTHT2.BIN XTTHM.BIN)
+$(eval $(call CC_PACKAGE,xmastree,xmastree,XMASTREE.OVL,$(BUILD)/XTCORE.BIN $(BUILD)/XTSOUND.BIN,part,$(XTLAZYPARTS)))
+# The lazy parts in table order: the decoration banks (3 XTDECC, 4 XTDECR,
+# 5 XTDECM - XMASTREE-SPEC 4.3) and the thumbnails (6 XTTHR1, 7 XTTHR2,
+# 8 XTTHT1, 9 XTTHT2, 10 XTTHM - 4.7). All come out of the same
+# tools/os88xmart.py build as the packs, below.
+$(XTLAZYPARTS): $(BUILD)/xmastree-packs.stamp
+	cp $(BUILD)/xmastree/$(notdir $@) $@
+# The room and tree packs (XMASTREE-SPEC 4.4), raw data files on the disk:
+# the four, the colour CGA pack and the starter. tools/os88xmart.py builds all
+# of them at once (LZ4 cached under the folder);
+# the xt_ids.h it would write must equal the committed one, or the package
+# would call its own disk "Wrong content disk" - the stamp is in both.
+XMPACKS := $(addprefix $(BUILD)/xmastree/,XMBASE.XPK XMROOM1.XPK XMROOM2.XPK XMMONO.XPK XMCGA.XPK XMSTART.XPK)
+XMARTSRC := $(wildcard apps/xmastree/art/*.json apps/xmastree/art/*.toml apps/xmastree/art/rooms/*.png apps/xmastree/art/trees/*.png apps/xmastree/art/sprites/*.png apps/xmastree/art/thumbs/*.png apps/xmastree/art/cga/*.png)
+$(BUILD)/xmastree-packs.stamp: tools/os88xmart.py tools/os88xmpack.py tools/os88lz.py $(XMARTSRC) apps/xmastree/xt_ids.h apps/xmastree/xt_decnames.h | $(BUILD)
+	@mkdir -p $(BUILD)/xmastree
+	python3 tools/os88xmart.py build --out $(BUILD)/xmastree --ids $(BUILD)/xmastree/xt_ids.h --quiet
+	@cmp -s $(BUILD)/xmastree/xt_ids.h apps/xmastree/xt_ids.h || { echo "xmastree: the art moved: regenerate apps/xmastree/xt_ids.h (tools/os88xmart.py build --ids apps/xmastree/xt_ids.h)"; exit 1; }
+	@touch $@
+$(XMPACKS): $(BUILD)/xmastree-packs.stamp ;
+#> [Applications] xmastreepacks :: Christmas Tree Decorator's room and tree packs (XM*.XPK) into build/xmastree/
+xmastreepacks: $(XMPACKS)
+# make cannot see through #include / %include: every source is declared.
+XMASTREESRC := $(wildcard apps/xmastree/*.c apps/xmastree/*.h)
+$(BUILD)/xmastree.raw.asm: $(XMASTREESRC) apps/cc/gk.h apps/xmastree/music/xt_tracks.h
+$(BUILD)/xmastree.bin: $(wildcard apps/xmastree/*.inc) apps/breadxt/draw.inc apps/cc/gk.inc apps/cc/gkmus.inc apps/os88data.inc apps/os88ui.inc
+$(BUILD)/XTCORE.BIN: apps/xmastree/xmastree.asm tools/os88xmui.py tools/os88bbart.py tools/os88gkmus.py apps/xmastree/xt_art.h $(wildcard apps/xmastree/art/ui/*.txt) $(wildcard apps/win16/fonts/*.txt) apps/xmastree/xt_disks.txt apps/xmastree/art/deco.toml | $(BUILD)
+	python3 tools/os88xmui.py build -o $@
+# the music and effects banks (records 0/1 = art IDs 256/257 via BX_ART2),
+# the music lane's compiler over the .xms tracks (XMMUSSRC: the xmjuke block)
+$(BUILD)/XTSOUND.BIN: $(XMMUSSRC) | $(BUILD)
+	python3 tools/os88xmmus.py build -o $@ --header apps/xmastree/music/xt_tracks.h
+#> [Applications] xmastree :: Christmas Tree Decorator, a cozy whole-room holiday decorating game in C (SPEC.md 140)
+xmastree: $(BUILD)/xmastree.o88
+# ---- XMASTREE disks and bundle (the distribution lane's sub-block) ----
+# The software disks, all four floppy geometries (SPEC.md 19, XMASTREE-SPEC
+# 11.3). Which file rides which floppy is DATA in tools/os88xmdisk.py (its
+# DISKS table), sized from the real files in clusters and built through
+# tools/os88disk.py, which verifies every image. 1.44MB and 1.2MB: one disk
+# with everything; 720KB: a program disk and a rooms disk; 360KB: four disks.
+# EVERY file the plan names is a named prerequisite (no $(wildcard), which is
+# read at parse time and let a run that built XMASCGA in the same invocation
+# ship disks without it); the tool refuses an image whose file is missing.
+XMDISKS := xmastree.img xmastree120.img xmastree720.img xmastree720b.img \
+           xmastree360.img xmastree360b.img xmastree360c.img xmastree360d.img
+XMDISKFILES := $(BUILD)/xmastree.o88 apps/xmastree/HELP.TXT $(XMPACKS) \
+               $(BUILD)/xmascga.o88 \
+               tools/os88xmdisk.py tools/os88disk.py
+#> [Applications] xmastreedisk :: Christmas Tree Decorator software disks in all four floppy geometries (1.44MB, 1.2MB, two 720KB, four 360KB)
+xmastreedisk: $(addprefix $(BUILD)/,$(XMDISKS))
+$(addprefix $(BUILD)/,$(XMDISKS)): $(XMDISKFILES)
+	python3 tools/os88xmdisk.py build $(notdir $@) --build $(BUILD) --out $(BUILD)
+#> [Applications] xmastreefit :: print Christmas Tree Decorator's per-disk cluster table; fail when any disk has under 4 free clusters
+xmastreefit: $(BUILD)/xmastree.o88 $(XMPACKS)
+	python3 tools/os88xmdisk.py check --build $(BUILD)
+# The WPK installer (SPEC.md 92): a version-2 archive, which must stay under
+# 1,048,576 bytes, so it carries what fits (`os88xmdisk.py stage` prints what
+# it left out: the colour CGA set).
+#> [Applications] xmastreebundle :: build and validate a local Christmas Tree Decorator WPK installer
+xmastreebundle: $(BUILD)/XMASTREE.WPK
+$(BUILD)/XMASTREE.WPK: $(XMDISKFILES) tools/os88wire.py Makefile
+	@rm -rf $(BUILD)/xmastree-stage
+	python3 tools/os88xmdisk.py stage $(BUILD)/xmastree-stage --build $(BUILD)
+	python3 tools/os88wire.py --archive $@ --srcdir $(BUILD)/xmastree-stage --home XMASTREE --program XMASTREE.O88
+	python3 tools/os88wire.py --verify $@
+.PHONY: xmastree xmastreedisk xmastreepacks xmastreefit xmastreebundle
+# ==== END XMASTREE ====
+# ==== XMASCGA: Christmas Tree Decorator, the colour-CGA screen (XMASTREE-SPEC 14) ====
+# Colour-CGA lane's block. A SIBLING package of xmastree built from the same
+# scene, history, codec, save, pack and audio sources (#include, never a
+# copy) with its own shim, overlay and 2bpp renderer under apps/xmascga/.
+# Parts in TABLE order (apps/xmascga/xmascga.asm): 0 XTSOUND.BIN eager (the
+# windowed app's own music bank), the overlay as a part, then 2 XTDEC4.BIN
+# lazy - the art lane's depth-2 decoration bank, out of the same
+# tools/os88xmart.py build as XMCGA.XPK (pack 5).
+$(eval $(call CC_PACKAGE,xmascga,xmascga,XMASCGA.OVL,$(BUILD)/XTSOUND.BIN,part,$(BUILD)/XTDEC4.BIN))
+$(BUILD)/XTDEC4.BIN: $(BUILD)/xmastree-packs.stamp
+	cp $(BUILD)/xmastree/$(notdir $@) $@
+# XMCGA.XPK's rule is XMPACKS' (the XMASTREE block).
+# make cannot see through #include / %include: every source is declared,
+# the shared ones by name.
+XMASCGASRC := $(wildcard apps/xmascga/*.c apps/xmascga/*.h) \
+              $(addprefix apps/xmastree/,xt.h xt_scene.h xt_scene_ovl.h xt_ids.h xt_art.h \
+                xt_audio.h xt_decnames.h xt_scene.c xt_undo.c xt_codec.c xt_files.c \
+                xt_pack.c xt_audio.c xt_cgaswap.c music/xt_tracks.h)
+$(BUILD)/xmascga.raw.asm: $(XMASCGASRC) apps/cc/gk.h
+$(BUILD)/xmascga.bin: $(wildcard apps/xmascga/*.inc) apps/xmastree/xt_native.inc \
+              apps/xmastree/xt_draw.inc apps/xmastree/xt_cgaswap.inc apps/xmastree/icon.inc \
+              apps/breadxt/draw.inc apps/cc/gkmus.inc apps/os88data.inc apps/os88pit.inc apps/os88ui.inc
+#> [Applications] xmascga :: Christmas Tree Decorator's full-screen colour CGA program (XMASCGA.O88, XMASTREE-SPEC 14)
+xmascga: $(BUILD)/xmascga.o88 $(BUILD)/xmastree/XMCGA.XPK
+# A test disk in all four geometries (SPEC.md 19): the program, its pack and
+# a pre-made SYSTEM/APPDATA - everything the colour screen needs, so a 360KB
+# CGA XT can run it from B:. The SHIPPED disks are the dist lane's rules.
+XMASCGADISKFILES := $(BUILD)/xmascga.o88 $(BUILD)/xmastree/XMCGA.XPK
+#> [Applications] xmascgadisk :: Christmas Tree Decorator colour-CGA test disk in all four floppy geometries
+xmascgadisk: $(BUILD)/xmascga.img $(BUILD)/xmascga720.img $(BUILD)/xmascga120.img $(BUILD)/xmascga360.img
+$(BUILD)/xmascga.img: $(XMASCGADISKFILES) tools/os88disk.py Makefile
+	python3 tools/os88disk.py -o $@ --size 1440 $(XMASCGADISKFILES) --folder SYSTEM/APPDATA
+	python3 tools/os88disk.py --verify $@
+$(BUILD)/xmascga720.img: $(XMASCGADISKFILES) tools/os88disk.py Makefile
+	python3 tools/os88disk.py -o $@ --size 720 $(XMASCGADISKFILES) --folder SYSTEM/APPDATA
+	python3 tools/os88disk.py --verify $@
+$(BUILD)/xmascga120.img: $(XMASCGADISKFILES) tools/os88disk.py Makefile
+	python3 tools/os88disk.py -o $@ --size 1200 $(XMASCGADISKFILES) --folder SYSTEM/APPDATA
+	python3 tools/os88disk.py --verify $@
+$(BUILD)/xmascga360.img: $(XMASCGADISKFILES) tools/os88disk.py Makefile
+	python3 tools/os88disk.py -o $@ --size 360 $(XMASCGADISKFILES) --folder SYSTEM/APPDATA
+	python3 tools/os88disk.py --verify $@
+.PHONY: xmascga xmascgadisk
+# ==== END XMASCGA ====

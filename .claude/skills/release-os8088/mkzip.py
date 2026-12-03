@@ -24,6 +24,9 @@ THE MAIN ZIP IS LAID OUT BY DISK SIZE (approved for v1.0.20261026):
                       licence beside it when it is not the project's own;
                       PIXEL/ holds the 1.44MB disk alone, for its gallery
 
+Each desktop system disk has a SETUPnnn.IMG alongside it if that kernel and
+geometry support hard-disk setup.
+
 EVERY IMAGE AND FOLDER NAME IS 8.3, so the unpacked tree can be copied onto
 an os8088 volume and every disk in it mounted there. DEST and PROGRAMS below
 are where each image goes, and the script refuses a name that is not 8.3
@@ -128,6 +131,17 @@ attaching a mouse; the project's site has the current recipe and the 86Box
 machine files. In an emulator, the emulator disk below is usually the better
 choice for drive A."""),
 
+    ("setup", "Install on a hard disk", """\
+Choose the installer for your processor and boot medium. For a floppy,
+write the matching SETUP image and boot it in drive A. For USB, write
+SETUPUSB.IMG as a whole disk. For CD, burn SETUP.ISO as an image. The USB
+and CD installers carry the full software library and its media. Boot the
+installer using legacy BIOS, then select a separate hard disk. Setup opens
+automatically and guides you through the source, hard disk and driver choices.
+USB and CD copy the whole library in one pass. On floppy, check the optional
+disks you want and insert each when prompted. The protected-mode images
+require a 286 or later with at least 1MB of RAM."""),
+
     ("xt", "More software disks for a 360KB machine", """\
 A 360KB floppy holds a quarter of what a 1.44MB one does, so at that size the
 programs do not all fit on the software disk. These disks, in the 360K
@@ -191,11 +205,14 @@ pairs above."""),
 The DEBUG folder holds disks that boot os8088 straight into a report on one
 part of the system: what its driver found on your machine, and what it did
 when it was exercised. They are for sending us. If something does not work
-the way it should, boot the debug disk for that part in drive A, wait for it
-to finish, photograph each page (the keys 1, 2 and 3 change page) and send
-the photographs with what you saw and heard. Each disk has a text file at its
-root that says the same thing. Use the size your drive takes; the four are
-the same disk."""),
+the way it should, boot the debug disk for that part in drive A and wait for
+it to finish. The sound disk shows its report on screen: photograph each page
+(the keys 1, 2 and 3 change page). The input disk (keyboard and mouse) writes
+its report to the disk itself, a new INPUTnnA/B.TXT pair each boot: boot it
+several times, copy the files off and send them. Send what you saw and heard with
+either. Each disk has a text file at its root that says the same thing, and
+carries the other debug programs and REDLINE in its APPS folder to start by
+hand. Use the size your drive takes; the four of each are the same disk."""),
 
     # THE LIVE GROUP IS THE LIVE ZIP'S, not this one's: its files go to
     # os8088-<version>-live.zip and its text heads that zip's README. It stays
@@ -285,6 +302,21 @@ ITEMS = [
      "the disks that carry them.",
      [("os8088-360.img", "360KB", ""), ("apps360.img", "360KB", "")]),
 
+    ("setup", "Real-mode setup", True,
+     "Boots the real-mode system and opens the installer.",
+     [("setup.img", "1.44MB", ""), ("setup-120.img", "1.2MB", ""),
+      ("setup-720.img", "720KB", ""), ("setup-360.img", "360KB", "")]),
+    ("setup", "Protected-mode setup", True,
+     "Boots the protected-mode system and opens the installer.",
+     [("megasetup.img", "1.44MB", ""), ("megasetup120.img", "1.2MB", "")]),
+
+    ("setup", "Real-mode USB and CD installers", True,
+     "Boot Setup and its matching software from a USB drive or CD.",
+     [("setup-usb.img", "USB", ""), ("setup.iso", "CD ISO", "")]),
+    ("setup", "Protected-mode USB and CD installers", True,
+     "Boot the 286+ installer and matching software from a USB drive or CD.",
+     [("megasetup-usb.img", "USB", ""), ("megasetup.iso", "CD ISO", "")]),
+
     ("xt", "Music disk", True,
      "The music programs and what they play: MIDIRack with its ten songs, "
      "XTMP3 with the MP3 an XT is meant for, and the music module the "
@@ -331,6 +363,15 @@ ITEMS = [
      "second showing whether the card kept playing.",
      [("debug-sound.img", "1.44MB", ""), ("debug-sound-120.img", "1.2MB", ""),
       ("debug-sound-720.img", "720KB", ""), ("debug-sound-360.img", "360KB", "")]),
+    ("debug", "Keyboard and mouse debug disk", True,
+     "A PS/2 keyboard that is not always recognised, or a mouse that is "
+     "not found: whether keystrokes reach the BIOS, what the keyboard "
+     "controller says and what the system's PS/2 probe did to it, every "
+     "serial port and the PS/2 mouse port - written to the disk as "
+     "INPUTnnA.TXT and INPUTnnB.TXT, new files each boot, so a good boot and a bad one can "
+     "be sent side by side.",
+     [("debug-input.img", "1.44MB", ""), ("debug-input-120.img", "1.2MB", ""),
+      ("debug-input-720.img", "720KB", ""), ("debug-input-360.img", "360KB", "")]),
 
     ("small", "128KB system disk", True,
      "The small kernel with every program that fits a 128KB machine.",
@@ -526,6 +567,22 @@ ITEMS = [
      "too.",
      [("boratype.img", "1.44MB", ""), ("boratype120.img", "1.2MB", ""),
       ("boratype720.img", "720KB", ""), ("boratype360.img", "360KB", "")]),
+    ("progs", "Christmas Tree Decorator", False,
+     "A holiday game: choose one of sixteen rooms and sixteen trees, hang "
+     "lights, garlands and ornaments, light the fire, let it snow and listen "
+     "to ten tunes. Each size carries the window program and XMASCGA, a "
+     "full-screen version in CGA's four colours. 1.44MB and 1.2MB are one "
+     "disk; 720KB is a program disk and a second disk of rooms and CGA art; "
+     "360KB is a program disk and three more (rooms in black and white, rooms "
+     "in colour, and the CGA colour disk). Only a program disk can be saved "
+     "to. HELP.TXT is on the program disk. It is on the live media too.",
+     [("xmastree.img", "1.44MB", ""), ("xmastree120.img", "1.2MB", ""),
+      ("xmastree720.img", "720KB", "the program"),
+      ("xmastree720b.img", "720KB", "rooms and CGA art"),
+      ("xmastree360.img", "360KB", "the program"),
+      ("xmastree360b.img", "360KB", "black and white, rooms 2 to 8"),
+      ("xmastree360c.img", "360KB", "colour trees, rooms 9 to 16"),
+      ("xmastree360d.img", "360KB", "CGA colour")]),
     ("progs", "Windows 3.x programs", True,
      "WIN16, which runs Windows 3.0 and 3.1 programs in an os8088 window. "
      "The disk carries WIN16 and is otherwise empty: copy your Windows "
@@ -598,6 +655,16 @@ DEST = {
     "emu360.img": "360K/EMU360.IMG",
     "util360.img": "360K/UTIL360.IMG",
     "small360.img": "360K/128K-RAM/OS88-360.IMG",
+    "setup.img": "1440K/SETUP144.IMG",
+    "setup-120.img": "1200K/SETUP120.IMG",
+    "setup-720.img": "720K/SETUP720.IMG",
+    "setup-360.img": "360K/SETUP360.IMG",
+    "megasetup.img": "1440K/286-PLUS/SETUP144.IMG",
+    "megasetup120.img": "1200K/286-PLUS/SETUP120.IMG",
+    "setup-usb.img": "LIVE/SETUPUSB.IMG",
+    "setup.iso": "LIVE/SETUP.ISO",
+    "megasetup-usb.img": "LIVE/286-PLUS/SETUPUSB.IMG",
+    "megasetup.iso": "LIVE/286-PLUS/SETUP.ISO",
     "mega.img": "1440K/286-PLUS/OS88-144.IMG",
     "megaapps.img": "1440K/286-PLUS/APPS-144.IMG",
     "megaxtmp3.img": "1440K/286-PLUS/PROGRAMS/XTMP3/XTMP3144.IMG",
@@ -613,9 +680,18 @@ DEST = {
     "debug-sound-120.img": "DEBUG/SOUND120.IMG",
     "debug-sound-720.img": "DEBUG/SOUND720.IMG",
     "debug-sound-360.img": "DEBUG/SOUND360.IMG",
+    "debug-input.img": "DEBUG/INPUT144.IMG",
+    "debug-input-120.img": "DEBUG/INPUT120.IMG",
+    "debug-input-720.img": "DEBUG/INPUT720.IMG",
+    "debug-input-360.img": "DEBUG/INPUT360.IMG",
     # the live zip's, which has no folders
     "os8088-usb.img": "LIVEUSB.IMG",
     "os8088.iso": "OS8088.ISO",
+    # Christmas Tree Decorator's further disks of one size
+    "xmastree720b.img": "PROGRAMS/XMASTREE/XMAS720B.IMG",
+    "xmastree360b.img": "PROGRAMS/XMASTREE/XMAS360B.IMG",
+    "xmastree360c.img": "PROGRAMS/XMASTREE/XMAS360C.IMG",
+    "xmastree360d.img": "PROGRAMS/XMASTREE/XMAS360D.IMG",
     # Video Battle's VGA and Hercules demos: 1.44MB like its CGA disk, so
     # the size alone cannot name them
     "vbattlev.img": "PROGRAMS/VBATTLE/VBATV144.IMG",
@@ -648,6 +724,7 @@ PROGRAMS = {
     "2BASIC": ("2BASIC", "2BAS"),
     "Borat Teaches Typing": ("BORATYPE", "BORAT"),
     "Weave": ("WEAVE", "WEAVE"),
+    "Christmas Tree Decorator": ("XMASTREE", "XMAS"),
     "Video Battle": ("VBATTLE", "VBAT"),
     "Windows 3.x programs": ("WIN16", "WIN16"),
     "ARCADE": ("ARCADE", "ARCAD"),
@@ -1041,28 +1118,48 @@ def main():
             packed.append((item, found))
 
     if missing:
-        print("mkzip: these are built by `make`, `make emu` and `make mega` and "
+        print("mkzip: these are built by `make`, `make emu`, `make mega` and `make setup-media` and "
               "are not in %s:" % bd, file=sys.stderr)
         for m in missing:
             print("  %s" % m, file=sys.stderr)
-        print("mkzip: run `make && make emu && make mega` and try again -- "
+        print("mkzip: run `make && make emu && make mega && make setup-media` and try again -- "
               "refusing to pack a partial release.", file=sys.stderr)
+        return 1
+
+    for item, files in packed:
+        if item[0] == "setup":
+            for _, name, _, _ in files:
+                if not name.startswith("mega") and stale(os.path.join(bd, name), "make setup-media"):
+                    return 1
+
+    # Optional disks may have been built since the last Setup image. Compare
+    # the catalogs inside the packed media to this exact release inventory.
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+    from os88setupcat import verify_setup
+    try:
+        verify_setup(Path(bd), globals())
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"mkzip: {exc}; run make setup-media after building the library", file=sys.stderr)
         return 1
 
     # kern_mega's SYSTEM disks carry ITS kernel, build/megak/kernel.sys: that
     # must be this tree's (no older than kern_big's), and each system disk no
     # older than it. Its software disks carry no kernel, as APPS-144 does not
     mkern = os.path.join(bd, "megak", KERNFILE)
-    megas = [os.path.join(bd, n) for it, fs in packed if it[0] == "mega"
-             for _, n, _, _ in fs if n in ("mega.img", "mega120.img")]
+    mega_boot = {"mega.img", "mega120.img", "megasetup.img", "megasetup120.img",
+                 "megasetup-usb.img", "megasetup.iso"}
+    megas = [os.path.join(bd, n) for _, fs in packed
+             for _, n, _, _ in fs if n in mega_boot]
     if megas:
         if not os.path.isfile(mkern) or stale(mkern, "make mega"):
             return 1
         mk_t = os.path.getmtime(mkern)
         for p in megas:
             if os.path.getmtime(p) < mk_t:
-                print("mkzip: %s is older than %s -- run `make mega` again."
-                      % (p, mkern), file=sys.stderr)
+                target = "make setup-media" if os.path.basename(p).startswith("megasetup") else "make mega"
+                print("mkzip: %s is older than %s -- run `%s` again."
+                      % (p, mkern, target), file=sys.stderr)
                 return 1
 
     # An extra rides only when the image it belongs to did. A licence for a

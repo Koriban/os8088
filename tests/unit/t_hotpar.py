@@ -119,10 +119,30 @@ HOT = {
     # standing call - a pad chasing one symbol shifts every symbol behind it,
     # so it is a measured pass or nothing, and the pass is not this merge's
     # work.
+    # RE-MEASURED AT THE 2026-12-03 UPSTREAM MERGE (34 commits), and the
+    # eleven values below are UPSTREAM'S, taken rather than defended - which
+    # is the opposite of what the 2026-11-12 note above this one concluded,
+    # and the reason is that the evidence came out the other way this time.
+    #
+    # THE MERGE PRODUCED A MIXED FILE AND THE GATE CAUGHT IT. git merged this
+    # file without a conflict: the fork's historical notes around the table
+    # made the region "ours", so the DICT kept the fork's 2026-11-12 values
+    # while upstream had re-measured all eleven. Eleven rows then failed,
+    # which looks exactly like a kernel divergence and is not one.
+    #
+    # IT IS NOT A DIVERGENCE, AND THAT WAS MEASURED, NOT ASSUMED. kern_small
+    # built from origin/main (7f0e3aea) in a scratch worktree is 62,560 bytes
+    # and so is this fork's; ALL 6,596 symbols sit at identical addresses, and
+    # the control tree passes this row 15/15 where this tree failed 11. A
+    # table, not a layout: with the layouts identical, upstream's numbers are
+    # the true ones here by construction. Two guesses preceded that control
+    # build - icons.inc's `[vid_stride]` bytes, then "the 1bpp path" - and
+    # both were wrong, because those three sites are inside `%ifdef GFX_VGA`
+    # and cannot reach kern_small at all.
     "small": {
-        "gfx_blit1_x": 0, "gfx_blit4": 1, "font_run": 1, "font_run_x": 1,
-        "font_run_cell": 1, "mou_isr": 1, "mou_isr_body": 1, "kbm_isr": 1,
-        "cur_move": 1, "sch_isr": 1, "sch_switch": 0, "ui_task": 0,
+        "gfx_blit1_x": 0, "gfx_blit4": 0, "font_run": 0, "font_run_x": 0,
+        "font_run_cell": 0, "mou_isr": 0, "mou_isr_body": 0, "kbm_isr": 0,
+        "cur_move": 0, "sch_isr": 0, "sch_switch": 1, "ui_task": 1,
         "dsk_xfer": 0, "dsk_runcap": 0, "dsk_next_clus_x": 1,
     },
 }

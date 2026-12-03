@@ -273,9 +273,13 @@ THEMES = (
     # `.cold` - so it is not IMAGE_ONLY in tests/unit/t_kernmods.py either.
     # stikmenu.inc (SPEC.md 110.12) is the Sticky Apps menu: STIKMENU.DRV's
     # image is cut out, and its two `.cold` thunks are what stays - a MENU,
-    # so it goes beside menu.inc.
+    # so it goes beside menu.inc. wallmod.inc (SPEC.md 136) is WALL.DRV, the
+    # desktop's wallpaper - the DESK's ground, so it goes beside desk.inc. Its
+    # image is cut out too; what its row measures is kernel.asm's `mod_fpt`
+    # words and MODFP slot blocks, which follow it and so are charged to it
+    # (cpwide.inc's row carried them until wallmod.inc's %include came last).
     ("the window system and its furniture",
-     ("wm.inc", "ui.inc", "menu.inc", "stikmenu.inc", "instance.inc", "desk.inc", "desksc.inc", "dock.inc", "dockmod.inc",
+     ("wm.inc", "ui.inc", "menu.inc", "stikmenu.inc", "instance.inc", "desk.inc", "wallmod.inc", "desksc.inc", "dock.inc", "dockmod.inc",
       "extmod.inc", "winmod.inc", "deskmod.inc", "fsx.inc", "clip.inc",
       "fprog.inc", "toast.inc")),
     # moudiag.inc (SPEC.md 9.4.4) goes with the mouse and NOT with
@@ -456,6 +460,7 @@ def instrument(src):
     """
     mods, out, last_at, sect, at = [], [], None, ".text", ".text"
     depth = 0
+    declared = False
     for line in src.splitlines(keepends=True):
         t = line.strip()
         # A CONDITIONAL INCLUDE GETS NO MARKERS, and this is not tidiness.
@@ -475,8 +480,15 @@ def instrument(src):
         d = SECTION.match(line)
         if d:
             sect = "." + d.group(1)
+            declared = True
         m = INCLUDE.match(line)
-        if m and not depth:
+        # An %include ABOVE kernel.asm's first `section` line is a header
+        # (clu.inc: macros and equates) met before the sections are
+        # declared, and a marker there would be the first mention of
+        # `.lowbss` - as progbits, so its `nobits` declaration later is an
+        # error. It is left unbracketed; were it ever to emit a byte, that
+        # byte lands in the residual and the binary compare still holds.
+        if m and declared and not depth:
             out.append(_markers(len(mods), sect))
             mods.append(m.group(1))
             last_at = len(out) + 1        # ...after the include line itself

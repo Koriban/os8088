@@ -139,8 +139,12 @@ _MIRROR = {
     # kernel with the OTHER arm's %ifdef folded out rather than taking the
     # first `equ` in the file - which is what it did, and which made the guard
     # agree with itself while every kern_small script decoded garbage.
-    "WIN_SIZE": ("kernel/wm.inc", {"big": 50, "small": 47}),
+    "WIN_SIZE": ("kernel/wm.inc", {"big": 52, "small": 49}),
     "MAX_WIN": ("kernel/wm.inc", {"big": 12, "small": 6}),
+    # kernel/driver.inc - "No hardware found", the refusal a driver row shows
+    # when its attach finds no device: tests/netcoexist.py and tests/zipnone.py
+    # both read it off the row (SPEC.md 51.3, 138.5).
+    "DRVE_HW": ("kernel/driver.inc", 5),
     # kernel/driver.inc - a driver row (SPEC.md 51.2). DRVR_SEG is "is it
     # loaded", which is the only way a host-side script can SEE a driver
     # come and go - tests/xmcheck.py watches XMEM.DRV arrive and
@@ -208,6 +212,7 @@ _MIRROR = {
     "I_WIN": ("kernel/instance.inc", 4),
     "I_SPTR": ("kernel/instance.inc", 6),
     "I_SIZE": ("kernel/instance.inc", 8),
+    "KIND_FILES": ("kernel/instance.inc", 1),
     "KIND_PKG": ("kernel/instance.inc", 0x80),
     "I_ICON": ("kernel/instance.inc", 10),
     "I_NAME": ("kernel/instance.inc", 12),
@@ -728,6 +733,7 @@ class Win(object):
     def __init__(self, m, i, raw, sym=None):
         b = i * WIN_SIZE
         self.i = i
+        self.title_h = struct.unpack_from("<H", raw, b + WIN_SIZE - 2)[0]
         self.flags = struct.unpack_from("<H", raw, b + W_FLAGS)[0]
         self.x, self.y, self.w, self.h = struct.unpack_from("<HHHH", raw,
                                                             b + W_X)
@@ -766,7 +772,7 @@ class Win(object):
     @property
     def content(self):
         """The content rect - what wm_su_rect answers and the cache holds."""
-        return (self.x + 1, self.y + TITLE_H,
+        return (self.x + 1, self.y + self.title_h,
                 self.x + self.w - 2, self.y + self.h - 2)
 
     def covers(self, x, y):
@@ -815,7 +821,7 @@ def snapw(w, flush=False, x=None, screen=None):
     return down if down > c else w
 
 
-def snapx(x, nosnap=False, span=False):
+def snapx(x, nosnap=False, span=False, vx1=None):
     """Where a frame asked to sit at `x` ACTUALLY lands (SPEC.md 11.94).
 
     `span` IS THE CASE snapw's docstring said no test subject was. SPEC.md
@@ -846,6 +852,11 @@ def snapx(x, nosnap=False, span=False):
 
     `nosnap` is W_FLAGS bit 4 (WF_NOSNAP), whose sense is inverted - a window
     that OPTS OUT is not snapped at all.
+
+    `vx1` is display 1's VX on an EXTENDED desktop (None otherwise). Its left
+    edge is the x = 0 case again (SPEC.md 11.94): a round-down to VX - 1 goes
+    RIGHT to VX + 7 instead, as the 0..6 arm does - the refusal caveat above
+    applying to it the same way.
     """
     if nosnap:
         return x
@@ -853,6 +864,8 @@ def snapx(x, nosnap=False, span=False):
         return x & 0xFFF8           # no left border: the content origin IS
                                     # the frame's, so 0 stays 0
     c = ((x + 1) & 0xFFF8) - 1
+    if vx1 is not None and c + 1 == vx1:
+        c += 8
     return c if c >= 0 else c + 8
 
 
@@ -1030,7 +1043,7 @@ def tile_xy(m, win, sym=None):
     if inst == 0xFF:
         raise GeomError("window slot %d has no instance, so no dock tile" % i)
     return (DOCK_X0 + inst * DOCK_STEP + DOCK_TILE_W // 2,
-            word(m, "vid_dock_y0", sym) + DOCK_TILE_H // 2)
+            word(m, "vid_ph", sym) - DOCK_H + DOCK_TILE_H // 2)
 
 
 def drive_ordinal(m, letter="B", sym=None):
@@ -1092,7 +1105,7 @@ def row_xy(win, row=0, x=60):
     """fm_layout's list geometry (SPEC.md 22): row `row`'s middle, in the
     content of a Disk window. Takes a Win, or an (x, y) frame origin."""
     wx, wy = (win.x, win.y) if hasattr(win, "x") else win
-    return (wx + x, wy + TITLE_H + FM_ROW_Y0 + row * FM_ROW_H + FM_ROW_H // 2)
+    return (wx + x, wy + getattr(win, "title_h", TITLE_H) + FM_ROW_Y0 + row * FM_ROW_H + FM_ROW_H // 2)
 
 
 # --- and the same question asked of the harness itself ----------------------

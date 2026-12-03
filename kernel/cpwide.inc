@@ -21,13 +21,18 @@
 ; and kernel code is reached by far calls through cells and shims (cw_*,
 ; apic_*) or this image's own KGO hop (CPWC/CPWK, below).
 ;
-; ITS STATE IS NOT IN ITS IMAGE. CPWIDE.DAT is read into ONE heap claim at
-; open (SPEC.md 135.2), and that claim's first CPW_WSZ bytes are this image's
-; working memory - the origin, the list's entries, the status line's cache,
-; the icon staging buffer - with the file after them. So every handler runs
-; with ES = that claim, its state is `[es:CPW_W_*]` and needs no CSDO on
-; kern_mega, the icon blitter's source is ES:SI as OSAPI_GFX_BLIT4 wants it,
-; and the image's own bss is the one word naming the claim (cpw_dseg).
+; ITS STATE AND ITS ASSETS ARE IN ITS OWN IMAGE (SPEC.md 135.2, 135.6).
+; CPWIDE.DAT - the icons and the driver catalog tools/cpwdat.py builds - is
+; ASSEMBLED INTO this image (cpw_dat, an incbin at its foot), and the working
+; memory - the origin, the list's entries, the status line's cache, the icon
+; staging buffer - is its bss tail (cpw_wa), zero at every load and every
+; re-adoption (MOD_H_SCR, SPEC.md 2.8.3) and zeroed again at every open. So
+; every handler runs with ES = this image's own DATA view - its segment, or
+; on kern_mega in protected mode its writable data alias (PUSH_CSDATA) - its
+; state is `[es:CPW_W_*]`, the icon blitter's source is ES:SI as
+; OSAPI_GFX_BLIT4 wants it, and cpw_dseg names that view. One file, one read
+; (the owner's no-required-sidecar rule, driver size pass 2): it was a second
+; file, CPWIDE.DAT, read into a heap claim of its own at every open.
 ; =============================================================================
 
 %ifdef KERN_BIG
@@ -36,53 +41,55 @@
 CPW_NENT    equ 1               ; CPWIDE.DRV's mod_fp entries, in CPWFP: one,
                                 ; cpw_ev, the event in BP (SPEC.md 135.4)
 
-; --- the working area: the asset claim's first CPW_WSZ bytes ------------------
-CPW_W_OX    equ 0               ; dw  the content box's left, SCREEN x
-CPW_W_OY    equ 2               ; dw  ...its top
-CPW_W_CW    equ 4               ; dw  ...its width (W_W - 2)
-CPW_W_CH    equ 6               ; dw  ...its height (W_H - TITLE_H - 1)
-CPW_W_WIN   equ 8               ; dw  the window, from the last window event
-CPW_W_ES0   equ 10              ; dw  the caller's ES at this event, which the
+; --- the working area: CPW_WAN bytes of the image's bss tail (cpw_wa), ------
+; --- ES-relative like everything a handler keeps (SPEC.md 135.5.1) ---------
+CPW_W_OX    equ cpw_wa + 0      ; dw  the content box's left, SCREEN x
+CPW_W_OY    equ cpw_wa + 2      ; dw  ...its top
+CPW_W_CW    equ cpw_wa + 4      ; dw  ...its width (W_W - 2)
+CPW_W_CH    equ cpw_wa + 6      ; dw  ...its height (W_H - TITLE_H - 1)
+CPW_W_WIN   equ cpw_wa + 8      ; dw  the window, from the last window event
+CPW_W_ES0   equ cpw_wa + 10     ; dw  the caller's ES at this event, which the
                                 ;     gate is called with (cpw_gate)
-CPW_W_SKB   equ 12              ; dw  the status line's cache: free KB...
-CPW_W_SLD   equ 14              ; db  ...drivers loaded...
-CPW_W_STO   equ 15              ; db  ...of how many rows
-CPW_W_NL    equ 16              ; db  list entries built
-CPW_W_LSEL  equ 17              ; db  the record the header and page last drew
-CPW_W_FULL  equ 18              ; db  1 inside a full list paint (cpw_lrow)
-CPW_W_KIT   equ 20              ; 12 bytes: the kit's scratch (cpwkit.inc)
-CPW_W_LIST  equ 32              ; the list's entries, CPW_LMAX x 4 bytes:
+CPW_W_SKB   equ cpw_wa + 12     ; dw  the status line's cache: free KB...
+CPW_W_SLD   equ cpw_wa + 14     ; db  ...drivers loaded...
+CPW_W_STO   equ cpw_wa + 15     ; db  ...of how many rows
+CPW_W_NL    equ cpw_wa + 16     ; db  list entries built
+CPW_W_LSEL  equ cpw_wa + 17     ; db  the record the header and page last drew
+CPW_W_FULL  equ cpw_wa + 18     ; db  1 inside a full list paint (cpw_lrow)
+CPW_W_KIT   equ cpw_wa + 20     ; 12 bytes: the kit's scratch (cpwkit.inc)
+CPW_W_LIST  equ cpw_wa + 32     ; the list's entries, CPW_LMAX x 4 bytes:
 CPW_LMAX    equ 28              ;   +0 db 80h|heading or 0, +1 db the record,
                                 ;   +2 dw the entry's top, content-relative
-CPW_W_STR   equ CPW_W_LIST + CPW_LMAX * 4   ; 144: a composed line, 96 bytes
-CPW_W_PAGE  equ CPW_W_STR + 96  ; 240: THE PAGE BLOCK, 80 bytes, the page
+CPW_W_STR   equ CPW_W_LIST + CPW_LMAX * 4   ; +144: a composed line, 96 bytes
+CPW_W_PAGE  equ CPW_W_STR + 96  ; +240: THE PAGE BLOCK, 80 bytes, the page
 CPW_W_PAGEN equ 80              ;   SHOWING owns whole: each wide page lays its
                                 ;   own map over all of it (SPEC.md 135.5.1),
                                 ;   so leaving a page is losing its block - a
                                 ;   page rebuilds it on a fresh entry, and what
                                 ;   must outlive a visit lives in KEEP below
-CPW_W_KEEP  equ CPW_W_PAGE + CPW_W_PAGEN    ; 320: bytes kept across visits,
+CPW_W_KEEP  equ CPW_W_PAGE + CPW_W_PAGEN    ; +320: bytes kept across visits,
 CPW_W_DFLT  equ CPW_W_KEEP + 0  ; db  the Drivers page's filter (0 All, CWC_*)
 CPW_W_DSEL  equ CPW_W_KEEP + 1  ; db  ...its selected drv_tab row, 0FFh none
 CPW_W_DON   equ CPW_W_KEEP + 2  ; db  1 = the page block is the Drivers page's
                                 ;     (cpw_page clears it for any other page)
-CPW_W_KEEPN equ 16              ; (13 spare: a paragraph, so the file stays on
-                                ;  one - below)
-CPW_W_ICON  equ CPW_W_KEEP + CPW_W_KEEPN    ; 336: the icon staging buffer,
-CPW_WSZ     equ CPW_W_ICON + CWD_I32_PIX    ; one 32x32; CPWIDE.DAT at 848
+CPW_W_KEEPN equ 16              ; (13 spare)
+CPW_LINEMAX equ 48              ; a driver's header line, with its NUL (SPEC.md 31.9.4)
+CPW_W_ICON  equ CPW_W_KEEP + CPW_W_KEEPN    ; +336: the icon staging buffer,
+CPW_WAN     equ 32 + CPW_LMAX * 4 + 96 + CPW_W_PAGEN + CPW_W_KEEPN + CWD_I32_PIX
+                                ; ...one 32x32: 848 bytes in all, the bss tail
+CPW_W_END   equ cpw_wa + CPW_WAN    ; (an equ: %if takes the forward label
+%if CPW_W_ICON + CWD_I32_PIX != CPW_W_END ; through one, never bare)
+  %error "cpwide: CPW_WAN is not the working area's length"
+%endif
 %if CPW_W_DON >= CPW_W_ICON || CPW_W_DFLT < CPW_W_PAGE + CPW_W_PAGEN
   %error "cpwide: the kept bytes must lie between the page block and the icons"
 %endif
-%if CPW_WSZ & 15                ; a PACKED read (PKGZ, SPEC.md 20.13.5) expands
-  %error "cpwide: CPWIDE.DAT must start on a paragraph of the claim"
-%endif                          ; at a paragraph (lz wants DI = 0, diskw.inc):
-                                ; at 836 the open was refused, silently compact
-CPW_DATMAX  equ 16384           ; the file's bound (SPEC.md 135.6)
+CPW_WSZ     equ cpw_dat         ; CPWIDE.DAT's first byte, ES-relative: every
+                                ; offset the file holds is from here (135.6)
 
 ; --- the page list (SPEC.md 135.3), content-relative --------------------------
 CPW_LT0     equ 4               ; the first heading's top
 CPW_HH      equ 13              ; a heading's height: 3 rows, its words, 2
-CPW_HCH     equ 14              ; ...its words padded to this many characters
 CPW_HG      equ 3               ; ...and the air under it
 CPW_RH      equ 20              ; a row's pitch: a 19-row bar and one of air
 CPW_GG      equ 6               ; the air between one group and the next
@@ -121,8 +128,9 @@ modv_hdr:
     db MOD_VER, MOD_CPW         ; MOD_H_VER, MOD_H_ID
     dw BUILD_NUM, MOD_STAMP     ; MOD_H_BUILD, MOD_H_STAMP (SPEC.md 2.8.2)
     dw modv_end, CPW_NENT       ; MOD_H_IMG, MOD_H_NENT
-    dw MODV_BSS                 ; MOD_H_SCR: the whole bss tail (cpw_dseg) -
-                                ; KEPT at its drop, that word zeroed again
+    dw MODV_BSS                 ; MOD_H_SCR: the whole bss tail (cpw_dseg,
+                                ; the working area) - KEPT at its drop, the
+                                ; tail zeroed again (SPEC.md 2.8.3)
     dw cpw_ev
 
 ; -----------------------------------------------------------------------------
@@ -131,9 +139,9 @@ modv_hdr:
 ; out: CF (CWV_OPEN's answer; nothing for the rest); every register but BP
 ;      preserved - the forwarder in CTRL.DRV (cp_wfwd) owns BP
 ;
-; Every event but CWV_OPEN finds the asset claim already there; one that does
-; not (a stale forward after a refused open) is dropped. The handlers are
-; near procs entered with ES = the claim and every input register as it came.
+; Every event but CWV_OPEN finds cpw_dseg set by the open; one that does not
+; (a forward before the open) is dropped. The handlers are near procs entered
+; with ES = this image's data view and every input register as it came.
 ; -----------------------------------------------------------------------------
 cpw_ev:
     push es
@@ -148,7 +156,15 @@ cpw_ev:
     je .go
     cmp word [cs:cpw_dseg], 0
     je .out                     ; no face: nothing to do (CF = 0 from the cmp)
-    mov es, [cs:cpw_dseg]
+    PUSH_CSDATA                 ; ES = this image as DATA, MADE AT EVERY EVENT
+    pop es                      ; and not the open's stored view, which on
+                                ; kern_mega was found holding 9500h, a
+                                ; PARAGRAPH, at the first event after an open:
+                                ; loaded as a selector, #GP 9500 at 1024:0026
+                                ; and the machine rebooted (mega-netcoexist,
+                                ; 2026-11-28). CS is always current, so a view
+                                ; made from it cannot be stale whatever moved;
+                                ; cpw_dseg is the open's flag
     push word [ss:di+12]
     pop word [es:CPW_W_ES0]
     cmp bp, CWV_WIN
@@ -176,8 +192,8 @@ cpw_evt:
 
 ; -----------------------------------------------------------------------------
 ; cpw_gate - call CTRL.DRV's CPE_GATE (SPEC.md 135.4) with the caller's ES
-; in:  AH = CPG_*, the op's registers; ES = the claim
-; out: the op's; ES = the claim again
+; in:  AH = CPG_*, the op's registers; ES = the image's data view
+; out: the op's; ES = the image's data view again
 ; -----------------------------------------------------------------------------
 cpw_gate:
     push es
@@ -187,79 +203,19 @@ cpw_gate:
     ret
 
 ; =============================================================================
-; CWV_OPEN / CWV_CLOSE - the asset claim (SPEC.md 135.2)
+; CWV_OPEN / CWV_CLOSE (SPEC.md 135.2)
 ; =============================================================================
 
 ; -----------------------------------------------------------------------------
-; cpw_open - read CPWIDE.DAT into a claim of its own, and size the window
+; cpw_open - the face is ready: the window's size, and the working area
 ; in:  nothing (CTRL.DRV's open, before app_launch); DS = KERNEL_SEG
-; out: CF = 0 the face is ready and cp_tpl holds the wide size; CF = 1 refused
-;      and nothing is held - the caller drops this image and opens compact
-;
-; mod_need's own order (mod.inc): bank the user's volume, stand on the boot
-; volume, size the file from its directory entry, claim it top-down (a
-; module's data beside the module's image, pinned while the panel is open -
-; tests/pins.txt), read it whole, put the volume back. The file is checked
-; before anything trusts an offset in it: the magic, the version, its own
-; size field, and every block inside the file.
+; out: CF = 0 - always: CPWIDE.DAT is this image's own bytes, which mod_need
+;      read and mod_check stamped with the code (SPEC.md 2.8.2), so nothing
+;      is left to refuse. cp_tpl holds the wide size; cpw_dseg names the
+;      image's data view; the working area is zero (its KEPT bytes are per
+;      open, SPEC.md 135.5.1)
 ; -----------------------------------------------------------------------------
 cpw_open:
-    CPWC drv_vol_bank
-    CPWC drv_mounted
-    jc .back
-    mov si, cpw_datname         ; the name through DS: staged (cp_sbuf)
-    call cpw_stage
-    CPWC drv_find               ; AX = its size
-    jc .back
-    cmp ax, CWD_HDR
-    jb .no
-    cmp ax, CPW_DATMAX
-    ja .no
-    mov bp, ax                  ; BP = the file's bytes
-    add ax, CPW_WSZ
-    CPWC mem_bytes_gp_x         ; AX = paragraphs, whole sectors
-    mov bx, MEM_K_MOD
-    CPWC mem_claimp_hi_x        ; DX = the claim, top-down
-    jc .no
-    mov es, dx
-    push dx
-    mov bx, CPW_WSZ             ; ES:BX = where the file goes
-    mov cx, bp
-    xor dx, dx                  ; DX:CX = the capacity
-    CPWC dskw_read_x            ; SI is still the staged name
-    pop dx
-    jc .free
-    cmp ax, bp
-    jne .free
-    cmp word [es:CPW_WSZ + CWD_H_MAGIC], CWD_MAGIC
-    jne .free
-    cmp byte [es:CPW_WSZ + CWD_H_VER], CWD_VERSION
-    jne .free
-    cmp [es:CPW_WSZ + CWD_H_SIZE], bp
-    jne .free
-    cmp byte [es:CPW_WSZ + CWD_H_N16], CWI16_N
-    jb .free
-    cmp byte [es:CPW_WSZ + CWD_H_N32], CWI32_N
-    jb .free
-    mov ax, CWI16_N * CWD_I16_SZ    ; every block inside the file
-    mov bx, [es:CPW_WSZ + CWD_H_OFF16]
-    call .fits
-    jc .free
-    mov ax, CWI32_N * CWD_I32_SZ
-    mov bx, [es:CPW_WSZ + CWD_H_OFF32]
-    call .fits
-    jc .free
-    mov al, CWD_CAT_SZ
-    mul byte [es:CPW_WSZ + CWD_H_NCAT]
-    mov bx, [es:CPW_WSZ + CWD_H_OFFCAT]
-    call .fits
-    jc .free
-    xor di, di                  ; the working area, zeroed
-    mov cx, CPW_WSZ / 2
-    xor ax, ax
-    cld
-    rep stosw
-    CSDO mov [CSEG cpw_dseg], es
     mov ax, CPW_W1              ; the size (SPEC.md 135.2): 616x408 on a
     mov dx, CPW_H1              ; 640x480 primary, 760x520 from 800x600 up
     cmp word [vid_pw], 800
@@ -283,39 +239,30 @@ cpw_open:
     mov dx, MBAR_H
 .y:
     mov [cp_tpl + 2], dx
-    clc
-    jmp short .back
-.free:
-    mov bx, MEM_K_MOD           ; DX = the claim
-    CPWC mem_free_x
-.no:
-    stc
-.back:
-    CPWC drv_vol_back           ; keeps the flags
-    ret
-; .fits - CF = 1 unless [BX, BX + AX) lies inside the file (BP bytes)
-.fits:
-    cmp bx, CWD_HDR
-    jb .nf
-    add ax, bx
-    jc .nf
-    cmp bp, ax                  ; CF = 1 when the block runs past the end
-    ret
-.nf:
-    stc
+    PUSH_CSDATA                 ; ES = this image as DATA (kern_mega: the
+    pop es                      ; writable alias of its code selector)
+    CSDO mov [CSEG cpw_dseg], es
+    mov di, cpw_wa              ; the working area, zeroed
+    mov cx, CPW_WAN / 2
+    xor ax, ax                  ; (CF = 0: the answer - stosw writes no flag)
+    cld
+    rep stosw
     ret
 
 ; -----------------------------------------------------------------------------
-; cpw_close - CWV_CLOSE: the asset claim goes back, and the compact template
-; in:  ES = the claim. out: nothing
+; cpw_close - CWV_CLOSE: a Test... reverts, and the compact template goes back
+; in:  ES = the image's data view. out: nothing
+;
+; cpw_dseg is NOT zeroed here: cp_wclose drops MOD_CPW straight after this
+; event, and the drop zeroes the bss tail it is in (a kept image, SPEC.md
+; 2.8.3) or frees the image - so the next open finds 0 either way, and no
+; event can reach this image between the two (its slots are disarmed)
 ; -----------------------------------------------------------------------------
 cpw_close:
+%ifdef WAL_PAGE
+    call cpl_free               ; the Wallpaper page's claim (136.7.5)
+%endif
     call cpv_quit               ; a Test... running reverts first (135.9.3)
-    mov dx, es
-    mov bx, MEM_K_MOD
-    CPWC mem_free_x
-    xor ax, ax
-    CSDO mov [CSEG cpw_dseg], ax
     mov word [cp_tpl], CP_TX    ; the compact face's template back, so a
     mov word [cp_tpl + 2], CP_TY ; panel opened next on CGA (or after a
     mov word [cp_tpl + 4], CP_TW ; refusal) is the window SPEC.md 31.1 pins
@@ -380,6 +327,14 @@ cpw_sty:
     sub ax, CPW_STH
     ret
 
+; cpw_sty2 - DX = the last row above the status line's rule (its top - 2,
+; content-relative): the page list's and the page area's bottom. Keeps the
+; rest
+cpw_sty2:
+    mov dx, [es:CPW_W_CH]
+    sub dx, CPW_STH + 2
+    ret
+
 ; -----------------------------------------------------------------------------
 ; cpw_paint - CWV_PAINT: the whole window
 ; in:  SI = the window (gfx lock held). out: nothing
@@ -390,10 +345,7 @@ cpw_paint:
     jb cpw_small
     call cpw_lbuild
     call cpw_list
-    call cpw_sty                ; the rule between the list and the page
-    mov dx, ax
-    dec dx
-    dec dx
+    call cpw_sty2               ; the rule between the list and the page
     mov byte [gfx_color], CBLACK
     mov ax, CPW_LW
     xor bx, bx
@@ -547,7 +499,11 @@ cpw_lbuild:
 cpw_lay:
     db 0x80, 0, CP_ITIME, CP_IKEY, CP_IFDD
     db 0x81, CP_IDRV, CP_IVID, CP_ISND, 0xFE
+%ifdef WAL_PAGE
+    db 0x82, CP_ITHM, CP_IWAL, CP_IDOCK, 0xFF   ; (SPEC.md 136.7.1)
+%else
     db 0x82, CP_ITHM, CP_IDOCK, 0xFF
+%endif
 cpw_heads:  dw cpw_s_h0, cpw_s_h1, cpw_s_h2
 
 ; -----------------------------------------------------------------------------
@@ -591,40 +547,35 @@ cpw_list:
     xchg bx, ax
     add bx, bx
     mov si, [cs:bx + cpw_heads]
-    mov cl, CPW_HCH
-    call cpw_pad                ; ES:CPW_W_STR = it, padded
     mov byte [gfx_color], CWHITE
     xor ax, ax
     mov bx, dx
     mov cx, 3
     add dx, 7
     call cpw_fill               ; the margin left of the run...
-    mov ax, 4 + CPW_HCH * 8
-    mov cx, CPW_LW - 1
-    call cpw_fill               ; ...and right of it
     mov cx, 4
     mov dx, bx
-    mov si, CPW_W_STR
     mov ax, (CWHITE << 8) | CDGRAY
-    mov bl, 2
-    call cpw_run
-    pop cx
-    pop si
+    xor bl, bl
+    call cpw_run                ; ...the words alone (CX = past them)...
+    mov byte [gfx_color], CWHITE ; (a renderer may leave the pen at the ink)
+    xchg ax, cx
+    mov cx, CPW_LW - 1
+    mov bx, dx
+    add dx, 7
+    call cpw_fill               ; ...and the rest of their rows, ONE fill
+    pop cx                      ; where the words were padded to 14 cells
+    pop si                      ; (driver size pass 2: 18 glyph cells a list)
     mov bx, [es:si+2]
     add bx, CPW_HH - 2          ; the ground resumes under the words
 .gn:
     add si, 4
     loop .g
 .tail:
-    call cpw_sty                ; ...and the last span, to the rule above
-    mov dx, ax                  ; the status line
-    dec dx
-    dec dx
-    mov ax, bx
-    cmp ax, dx
+    call cpw_sty2               ; ...and the last span, to the rule above
+    cmp bx, dx                  ; the status line
     jg .rows
     mov byte [gfx_color], CWHITE
-    mov bx, ax
     call .band
 .rows:
     mov byte [es:CPW_W_FULL], 1 ; --- and every row's icon and name
@@ -678,13 +629,11 @@ cpw_lrow:
     mov al, [es:si+1]           ; AL = its record
     mov di, (CWHITE << 8) | CBLUE   ; DI = ink : ground, selected...
     cmp al, [cp_sel]
-    je .bar
+    je .full
     mov di, (CBLACK << 8) | CWHITE  ; ...or not
+.full:
     cmp byte [es:CPW_W_FULL], 0
-    jne .icon                   ; the ground is down already
-.bar:
-    cmp byte [es:CPW_W_FULL], 0
-    jne .icon                   ; (a full paint laid the selected bar too)
+    jne .icon                   ; a full paint laid the ground and the bar
     push ax
     push dx
     mov ax, di
@@ -750,13 +699,25 @@ cpw_recicon:
     mov si, cpw_s_ddrv
     mov bx, (CWI32_GEAR << 8) | CWI16_GEAR
     jc .have
+%ifdef OS88_ZIP
+    cmp al, DRVC_DISK
+    je .hdd
+    cmp al, DRVC_ZIP            ; the Zip drive's page (SPEC.md 138.6) is a
+    jne .nd                     ; disk's too: the same art, none new
+.hdd:
+%else
     cmp al, DRVC_DISK
     jne .nd
+%endif
     mov bx, (CWI32_HDD << 8) | CWI16_HDD
 .nd:
     cmp al, DRVC_NET
-    jne .have
+    jne .nn
     mov bx, (CWI32_NET << 8) | CWI16_NET
+.nn:
+    cmp al, 11                  ; DRVC_JOY (SPEC.md 137; the literal until os88api.inc has it)
+    jne .have
+    mov bx, (CWI32_JOY << 8) | CWI16_JOY
 .have:
     xchg ax, bx
     pop bx
@@ -777,6 +738,9 @@ cpw_rtab:
     CPWREC CP_IVID,   CWI16_DISP,   CWI32_DISP,   cpw_s_dvid
     CPWREC CP_ISND,   CWI16_SOUND,  CWI32_SOUND,  cpw_s_dsnd
     CPWREC CP_ITHM,   CWI16_THEME,  CWI32_THEME,  cpw_s_dthm
+%ifdef WAL_PAGE                 ; the record sits after Theme, as cp_items has it
+    CPWREC CP_IWAL,   CWI16_WALL,   CWI32_WALL,   cpw_s_dwal
+%endif
     CPWREC CP_IDOCK,  CWI16_DOCK,   CWI32_DOCK,   cpw_s_ddck
     CPWREC CP_IFDD,   CWI16_FLOPPY, CWI32_FLOPPY, cpw_s_dfdd
     CPWREC CP_IKEY,   CWI16_KEYB,   CWI32_KEYB,   cpw_s_dkey
@@ -824,6 +788,7 @@ cpw_hdr:
     call cpw_icon
     mov di, si                  ; the line, for after the title
     pop ax
+    push ax                     ; the record, for the line below
     mov ah, CPG_NAME
     call cpw_gate               ; SI = the title, staged
     mov cx, CPW_PX + CPW_HTX
@@ -831,11 +796,36 @@ cpw_hdr:
     mov ax, (CWHITE << 8) | CBLACK
     mov bl, 1
     call cpw_runp
+    pop ax
+    cmp al, CP_ITEMS
+    jb .ln                      ; a static page: its own row's line
+    mov ah, CPG_LINE            ; a driver page may bring its own (SPEC.md
+    call cpw_gate               ; 31.9.4): AX:SI in its segment, CF = 1 none
+    jc .ln
+    push ds                     ; ...copied into the icon buffer (free now
+    push cx                     ; the icon is down) because the font reads
+    mov ds, ax                  ; through DS and cp_sbuf holds 27 characters
+    mov di, CPW_W_ICON          ; (DI: the generic line is not wanted)
+    mov cx, CPW_LINEMAX
+.cl:
+    mov al, [si]
+    inc si
+    stosb
+    or al, al
+    loopnz .cl
+    mov byte [es:di-1], 0       ; bound hit: terminate (a no-op on the NUL)
+    pop cx
+    pop ds
+    mov si, CPW_W_ICON
+    mov bl, 2                   ; BL = 2: the line is the window's (ES)
+    jmp short .lr
+.ln:
+    xor bl, bl                  ; BL = 0: the line is the image's (CS)
     mov si, di
+.lr:
     mov cx, CPW_PX + CPW_HTX
     mov dx, CPW_HDY
     mov ax, (CWHITE << 8) | CBLACK
-    xor bl, bl
     jmp cpw_runp
 
 ; -----------------------------------------------------------------------------
@@ -849,6 +839,11 @@ cpw_hdr:
 ; (SPEC.md 135.9, 135.11).
 ; -----------------------------------------------------------------------------
 cpw_page:
+%ifdef WAL_PAGE
+    cmp byte [cp_sel], CP_IWAL  ; the Wallpaper page (136.7); any other page
+    je cpw_wal_paint            ; gives its claim back
+    call cpl_free
+%endif
     cmp byte [cp_sel], CP_IVID  ; the Display page draws itself (135.9)...
     je .vid
     mov byte [es:CPV_LIVE], 0   ; ...and builds itself afresh after another
@@ -857,6 +852,10 @@ cpw_page:
     mov byte [es:CPW_D_ON], 0   ; entry (135.5.1): any other page clears it
     cmp byte [cp_sel], CP_ITHM
     je cpw_thm_paint            ; the Theme page is drawn natively (135.11)
+    mov bx, [es:CPW_W_WIN]
+    mov ah, CPG_HPAINT          ; the page FIRST: CF = 1 says it was a WIDE
+    call cpw_gate               ; driver page, which lays its own ground over
+    jc .r                       ; the whole page area (SPEC.md 135.3.1)
     mov byte [gfx_color], CWHITE
     mov ax, CPW_PX + CPW_HW     ; right of the hosted rect
     mov bx, CPW_BY
@@ -864,26 +863,13 @@ cpw_page:
     dec cx
     mov dx, CPW_HB - 1
     call cpw_fill
-    call cpw_under              ; ...and the ground under it
-    mov bx, [es:CPW_W_WIN]
-    mov ah, CPG_HPAINT
-    jmp cpw_gate
+    mov bx, CPW_HB              ; ...and the ground under it: the pages'
+    jmp cpd_groundb             ; ground from the hosted rect's foot
 .vid:
     mov byte [es:CPW_D_ON], 0
     jmp cpv_page
-
-; cpw_under - the ground under the hosted rect, to the status line's rule
-cpw_under:
-    call cpw_sty
-    mov dx, ax
-    dec dx
-    dec dx
-    mov byte [gfx_color], CWHITE
-    mov ax, CPW_PX
-    mov bx, CPW_HB
-    mov cx, [es:CPW_W_CW]
-    dec cx
-    jmp cpw_fill
+.r:
+    ret
 
 ; -----------------------------------------------------------------------------
 ; cpw_dsync - after a hosted page acted: the Drivers page comes back when its
@@ -907,10 +893,8 @@ cpw_dsync:
 ; -----------------------------------------------------------------------------
 cpw_status:
     push ax
-    push bx
     call COLD_SEG:mmf_osapi_mem_avail   ; AX = the heap's largest claim, KB
     mov cx, ax
-    pop bx
     pop ax
     xor dx, dx                  ; DL = loaded, DH = rows
     mov bx, drv_tab
@@ -944,13 +928,13 @@ cpw_status:
     pop dx
     push dx
     mov al, dl
-    xor ah, ah
+    cbw                         ; (a count of drv_tab rows: under 128)
     call cpw_utoa
     mov si, cpw_s_st2
     call cpw_strcat
     pop dx
     mov al, dh
-    xor ah, ah
+    cbw
     call cpw_utoa
     mov si, cpw_s_st3
     call cpw_strcat
@@ -970,14 +954,11 @@ cpw_status:
     inc dx
     inc dx
     call cpw_fill
-    push bx
     add bx, 11
     mov dx, [es:CPW_W_CH]
     dec dx
     call cpw_fill
-    pop bx
-    add bx, 3
-    xor ax, ax                  ; ...and its left margin
+    sub bx, 8                   ; ...and its left margin (AX is 0 still)
     mov cx, 3
     mov dx, bx
     add dx, 7
@@ -1028,35 +1009,6 @@ cpw_strcat:
     pop ax
     ret
 
-; cpw_pad - the image string at CS:SI into ES:CPW_W_STR, padded with spaces
-; to CL characters (cut at CL). Keeps every register but CL
-cpw_pad:
-    push ax
-    push si
-    push di
-    mov di, CPW_W_STR
-.c:
-    or cl, cl
-    jz .z
-    mov al, [cs:si]
-    or al, al
-    jz .sp
-    inc si
-    jmp short .put
-.sp:
-    mov al, ' '
-.put:
-    mov [es:di], al
-    inc di
-    dec cl
-    jmp short .c
-.z:
-    mov byte [es:di], 0
-    pop di
-    pop si
-    pop ax
-    ret
-
 ; =============================================================================
 ; The edges (SPEC.md 135.3): the list's are this image's, the page area's go
 ; to the hosted page through the gate
@@ -1085,6 +1037,12 @@ cpw_click:
     cmp bx, ax
     pop ax
     jge .none                   ; the status line
+%ifdef WAL_PAGE
+    cmp byte [cp_sel], CP_IWAL
+    jne .nwal
+    jmp cpw_wal_click           ; the Wallpaper page's own press (136.7.3)
+.nwal:
+%endif
     cmp byte [cp_sel], CP_ITHM
     jne .nthm
     jmp cpw_thm_click           ; the Theme page's own press (135.11)
@@ -1193,6 +1151,10 @@ cpw_edge:
     cmp ax, CPW_ID0
     pop ax
     jae .wide
+%ifdef WAL_PAGE
+    cmp byte [cp_sel], CP_IWAL  ; (the Wallpaper page arms only wide controls)
+    je .r
+%endif
     call cpw_gate
     jmp cpw_dsync
 .wide:
@@ -1200,6 +1162,13 @@ cpw_edge:
     jne .r
     cmp byte [cp_sel], CP_IVID  ; the Display page's controls (135.9.5)
     je cpv_up
+%ifdef WAL_PAGE
+    cmp byte [cp_sel], CP_IWAL
+    jne .nw
+    CPWC os88ui_fire
+    jmp cpw_wal_up              ; the Wallpaper page's buttons (136.7.3)
+.nw:
+%endif
     CPWC os88ui_fire            ; a wide control's release: disarmed, and the
     cmp byte [cp_sel], CP_ITHM  ; page's to act on - the Theme page's buttons
     je cpw_thm_up               ; (135.11), else the Drivers page's (135.8)
@@ -1215,18 +1184,27 @@ cpw_key:
     call cpw_org
     call cpw_big                ; the small state: no key acts or draws
     jb cpw_tick.r
+%ifdef WAL_PAGE
+    cmp byte [cp_sel], CP_IWAL  ; the Wallpaper page takes no key
+    je cpw_tick.r
+%endif
     cmp byte [es:CPW_D_ON], 0
     jne cpd_key                 ; the Drivers page: Up and Down
     mov bx, ax
     mov ah, CPG_HKEY
     jmp cpw_gate
 
-; cpw_tick - CWV_TICK: the hosted Date/Time page's clock, when it is showing
+; cpw_tick - CWV_TICK: the hosted Date/Time page's clock, when it is showing,
+; or a driver page's DSV_CPTICK (SPEC.md 31.9.4) - CTRL.DRV's cp_tick_x asks
+; that page again, hosted or wide alike
 cpw_tick:
     cmp byte [cp_sel], CP_IVID  ; a Test... counting down (SPEC.md 135.9.4)
     je cpv_tick
     cmp byte [cp_sel], CP_ITIME
-    jne .r
+    je .host
+    cmp byte [cp_sel], CP_ITEMS ; a driver's page (31.9.4)
+    jb .r
+.host:
     call cpw_org                ; (the last window event's window)
     call cpw_big                ; the small state: no clock drawn over it
     jb .r
@@ -1265,10 +1243,10 @@ cpw_listev:
 .same:
     cmp byte [es:CPW_D_ON], 0   ; a driver came up or went by itself: the
     je .r                       ; Drivers page's rows and its DETAILS
-    call cpd_build
-    mov bx, CPD_TB
-    call cpk_table
-    jmp cpd_det
+    call cpd_build              ; (the same rows: a driver's coming or going
+    mov bx, CPD_TB              ; moves no drv_tab row, so the count, the top
+    call cpk_tbrows             ; and the scroll bar's picture stand - the
+    jmp cpd_det                 ; rows alone, cpwpages' finding)
 .r:
     ret
 
@@ -1303,8 +1281,7 @@ cpw_cat:
     mov cl, 4
     shl bx, cl
     mov si, [bx + drv_tab + DRVR_FILE]  ; DS:SI = its name
-    mov di, [es:CPW_WSZ + CWD_H_OFFCAT]
-    add di, CPW_WSZ
+    mov di, CPW_WSZ + CWD_OFFCAT        ; (a constant: cpwfmt.inc's)
     mov cl, [es:CPW_WSZ + CWD_H_NCAT]
     xor ch, ch
     jcxz .no
@@ -1337,7 +1314,6 @@ cpw_cat:
 %include "cpw_drv.inc"
 
 ; --- the image's strings ------------------------------------------------------
-cpw_datname: db 'CPWIDE.DAT', 0
 cpw_s_h0:   db 'SYSTEM', 0
 cpw_s_h1:   db 'HARDWARE', 0
 cpw_s_h2:   db 'APPEARANCE', 0
@@ -1348,6 +1324,7 @@ cpw_s_dvid: db 'Choose the display adapter and its mode.', 0
 cpw_s_dsnd: db 'Where tones go, and a test of the card.', 0
 cpw_s_dthm: db 'Choose colours and desktop effects.', 0
 cpw_s_ddck: db 'Where the dock sits, and whether it hides.', 0
+cpw_s_dwal: db 'Cover the desktop with a repeating picture.', 0
 cpw_s_dfdd: db 'The floppy drives this machine has.', 0
 cpw_s_dkey: db 'The keyboard layout, and a place to try it.', 0
 cpw_s_ddrv: db 'Settings this driver publishes.', 0
@@ -1357,6 +1334,7 @@ cpw_s_st2:  db ' of ', 0
 cpw_s_st3:  db ' drivers loaded - settings saved when the panel closes', 0
 
 %include "cpw_thm.inc"          ; the Theme page (SPEC.md 135.11), same image
+%include "cpw_wal.inc"          ; the Wallpaper page (SPEC.md 136.7), same image
 
 ; KGO_PAIR's hop for this image (kernel.asm): cpw_kgo / cpw_cgo
 KGO_PAIR cpw
@@ -1364,9 +1342,21 @@ KGO_PAIR cpw
 %include "cpwkit.inc"           ; the widget kit (SPEC.md 135.5), same image
 %include "cpw_vid.inc"          ; the Display page (SPEC.md 135.9), same image
 
-section .modvb                  ; ...and its bss: the claim's one name
-cpw_bss:
-cpw_dseg:   resw 1              ; the asset claim (0 = no face). Written at
-                                ; open and close through CSDO; read [cs:]
+; CPWIDE.DAT (SPEC.md 135.6), LAST of the image's initialised bytes: the
+; blob tools/cpwdat.py wrote (build/cpwdat.bin, a prerequisite of the
+; kernel's assembly), immutable - nothing writes a byte of it, so a KEPT
+; image (SPEC.md 2.8.3) is its file's own. Read through ES, at CPW_WSZ
+section .modv
+    align 2, db 0               ; (its mask words on a word, as they were
+cpw_dat:                        ; in the claim they were read into)
+    incbin "cpwdat.bin"
+    align 2, db 0               ; (and the bss tail after it on one too)
+
+section .modvb                  ; ...and its bss: the data view's name and the
+cpw_bss:                        ; working area, zeros in the file
+cpw_dseg:   resw 1              ; this image's data view (0 = not open).
+                                ; Written at open and close through CSDO;
+                                ; read [cs:]
+cpw_wa:     resb CPW_WAN        ; the working area (above, SPEC.md 135.5.1)
 section .text
 %endif

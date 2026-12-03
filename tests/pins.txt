@@ -40,6 +40,16 @@
 M kernel/mod.inc MEM_K_MOD               # an on-demand module's image: its base
                                          # IS its CS, claimed top-down; dropped
                                          # when the feature is done (t_moddrop)
+M kernel/cpw_wal.inc MEM_K_MOD           # CPWIDE.DRV's Wallpaper page gallery
+                                         # (SPEC.md 136.7.5): claimed top-down
+                                         # beside the module's own image on the
+                                         # page's first paint, freed by cpl_free
+                                         # when the page is left or the panel
+                                         # closes - it never outlives MOD_CPW. A
+                                         # relocation proc must be resident
+                                         # (mem_compact calls it through the
+                                         # kernel's segment) and 136 spends no
+                                         # resident byte on the page
 C kernel/ascw.inc MEM_K_ASC              # FORMAT.DRV's ASSOC.DAT flush work
                                          # buffer, claimed and freed inside one
                                          # ascw_flush_x call; every offset into
@@ -58,14 +68,16 @@ C kernel/desksc.inc MEM_K_SC             # the SYSTEM.CFG trailer's compose buff
                                          # shortcuts' table under the same tag
                                          # declares sc_reloc through sc_m_mem's
                                          # CX, which this scan cannot prove
+D apps/snddiag/sdlab.inc sl_buf       # the DMA lab's low buffer (SPEC.md
+                                         # 127.4.1): the 8237 holds its PHYSICAL
+                                         # address while a run plays, ~40 s in
+                                         # all; sl_finish frees it
+D apps/snddiag/sdlab.inc sl_buf+2     # ...and its high one, claimed from the
+                                         # top on purpose: the 8237 reads it in
+                                         # the HIGHMEM run; freed with the other
 D kernel/diskops.inc MEM_K_CLONE         # the disk cloner's buffer: the int 13h
                                          # target for the whole of one clone,
                                          # freed at its end
-M kernel/cpwide.inc MEM_K_MOD            # CPWIDE.DAT and the wide face's working
-                                         # area (SPEC.md 135.2): claimed top-down
-                                         # beside MOD_CPW's image at the panel's
-                                         # open, freed at its close with the image's
-                                         # drop; every event runs with ES = it
 C kernel/driver.inc MEM_K_MOD            # the Control Panel's floppy test buffer
                                          # (cpc_fdtest), claimed and freed inside
                                          # the one call - an int 13h target too.
@@ -135,6 +147,8 @@ D drivers/pciether/rtl8139.inc rt_seg    # the RTL8139's receive ring and transm
 D drivers/hdd/hdd.asm @hd_twins          # 1KB int 13h target for the two LBA 0
                                          # reads that prove a BIOS row, freed
                                          # inside the call
+D drivers/hdd/ipkg.inc @hd_pv_library    # the floppy controller DMA target for an int 13h boot-sector read,
+                                         # freed before Setup copies the selected disk
 D drivers/hdd/mount.inc @hd_cylprobe     # a 2KB DMA buffer for the cylinder probe's
                                          # two int 13h reads, freed inside the call
 D drivers/hdd/mount.inc hd_bseg          # hd_raw's bounce sector for one raw
@@ -256,6 +270,9 @@ C apps/recorder/recorder.asm @rc_do_play # the speaker play buffer, held for one
                                          # of the call
 C apps/stiknote/stiknote.asm @sn_flip    # the note read whole for a checkbox flip
                                          # and written back, inside one callback
+C apps/inputchk/inputchk.asm mc_rseg   # Save Report's and Copy's text (SPEC.md
+                                         # 139.3), composed, written or put on
+                                         # the clipboard and freed in one callback
 C apps/syscheck/out.inc sc_rseg          # Save Report's text, composed and written
                                          # inside one command
 C apps/syscheck/out.inc @sc_rmone       # a refused driver read whole for
@@ -422,6 +439,30 @@ D apps/midirack/mrout.inc mrb_seg        # the external ring, page-safe: claimed
 D apps/midirack/mrout.inc mrk_seg        # the speaker/Covox ring, filled by the
                                          # ISR for one session and freed at its end
                                          # (SPEC.md 105.8.3)
+X apps/cc/gkmus.inc gkm_pin              # GKM_V2's MIDI claim (SPEC.md 133.8.6),
+                                         # 512 bytes: SOUND.DRV keys MPU-401
+                                         # ownership on the CALLER'S SEGMENT
+                                         # (mpu_own, 34.13) and a C package's
+                                         # region moves, so every MIDOPEN, MIDW and
+                                         # MIDCLOSE goes through DRV_CALL_AT with
+                                         # ES = this claim, which is also the
+                                         # batch MIDW reads. It must not move while
+                                         # the route is open; claimed at acquire,
+                                         # freed at every release (stop, pause,
+                                         # re-route, song end, refusal, close)
+C apps/wallimp/wallimp.asm @wi_claimd   # WALLIMP's import claims (SPEC.md
+                                         # 136.12.6): the head (steps 2-4), the
+                                         # file's, the scratch and the work claim
+                                         # (steps 5-9), each for ONE import and
+                                         # given back by wi_free at its end - for
+                                         # the length of the decode, where the
+                                         # worker stands in the file's NEXT
+                                         # windows, the part's scratch and the
+                                         # row buffer, parking at OSAPI_TASK_ALIVE
+C apps/wallimp/wallimp.asm @wi_s_part   # the decoder part, op_fetch'd for ONE
+                                         # import (step 3) and op_drop'd by
+                                         # wi_free: its code runs on the worker
+                                         # across DECODE, which parks inside it
 C apps/pixel/pixel.asm px_flatraw        # a CZ-packed file read whole for ONE open:
                                          # claimed in px_open's head read, given
                                          # back by px_finish (or px_relclaims on a
@@ -713,3 +754,31 @@ N apps/pagedesk/pduslot.inc @pd_claimhi# PageDesk's one claim door (20.22.2):
 N apps/pagedesk/pdusel.c pdu_cpseg0    # Copy's text buffer (up to 32KB), held
                                          # across the copy job's slices and
                                          # freed when the clipboard has it
+C apps/xmastree/xt_pack.c xt_hook_meta:sc  # a record's head (1.5KB) for the
+                                         # scene's meta read, claimed and freed
+                                         # inside the one call
+C apps/xmastree/xt_pack.c xp_nb      # the NEW room base while xp_load reads
+                                         # its record into the claim's tail by
+                                         # int 13h and decodes it; swapped into
+                                         # xt_base and declared movable before
+                                         # the call returns, freed on refusal
+C apps/xmastree/xt_pack.c xp_nt      # the NEW tree claim, the same: its record
+                                         # is read into its tail by int 13h, so
+                                         # it is pinned only inside the load
+C apps/xmascga/xc_load.c xp_nb       # XMASCGA's NEW room picture while
+                                         # xc_room_load reads its record into
+                                         # the claim's tail by int 13h and
+                                         # decodes it head-ward; shrunk and
+                                         # swapped in, or freed, before the
+                                         # call returns (as xt_pack.c's)
+C apps/xmascga/xc_load.c xp_nt       # XMASCGA's NEW tree, the same, inside
+                                         # xc_tree_load only
+C apps/xmastree/xt_cgaswap.c xt_sw_seg   # the scene handed over by XMASCGA
+                                         # (about 1.1KB, one 512-byte step
+                                         # over): read once at launch while
+                                         # the program disk is in, FREED by
+                                         # the take before the art load claims
+                                         # anything; it outlives that only
+                                         # when the art prompt is cancelled,
+                                         # until Continue or another scene.
+                                         # A relocation proc would retire it

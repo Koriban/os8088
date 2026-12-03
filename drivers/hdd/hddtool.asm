@@ -47,9 +47,145 @@
 %include "hdcom.inc"
 %include "hdsvc.inc"
 
-; THE NEXT THREE ROUTINES AND ipkg.inc's STRINGS sit in front of the sector
-; buffers for the tuning described past hdsec.inc below, and HERE among the
-; includes because the compressed file is smallest with them here.
+; ipkg.inc's STRINGS sit in front of the sector buffers for the tuning
+; described past hdsec.inc below, and HERE among the includes because the
+; compressed file is smallest with them here. (hd_tshut, hd_tbusy and
+; hd_win_live were here with them until driver size pass 2: they are at the
+; END now, past the buffers, for the same tuning.)
+%define HD_IPKG_TEXT            ; ipkg.inc's log strings, in front of the
+%include "ipkg.inc"             ; buffers with these three routines: the
+%undef HD_IPKG_TEXT             ; tuning below
+
+%include "partw.inc"
+%include "fmt.inc"
+%include "tool.inc"
+%include "inst.inc"
+%include "os88rseq.inc"         ; os88_rseq: READ_AT's registers, READ_SEQ's walk
+%include "cppage.inc"
+
+; -----------------------------------------------------------------------------
+; hd_tentry - the dispatcher's landing site
+; in:  AL = an HDT_*; DS = CS = ours, ES = KERNEL_SEG
+; out: per the verb
+;
+; The kernel never calls this: HDD.DRV does, through the same `call bp / retf`
+; the kernel would have used, with BP = this offset out of our own header. So
+; the VERB is in AL, exactly as DRVV_* is on a driver's entry - BP is what the
+; dispatcher jumps to and can never also be what it means.
+; -----------------------------------------------------------------------------
+hd_tentry:
+    cmp al, HDT_INIT
+    je hd_tinit
+    cmp al, HDT_SHUT
+    je hd_tshut
+    cmp al, HDT_BUSY
+    je hd_tbusy
+    cmp al, HDT_PAINT
+    je hd_page_paint            ; the page is ours now (SPEC.md 52.13), and
+    cmp al, HDT_CLICK           ; the kernel's own registers came through
+    je hd_page_click            ; hd_tool_call untouched - so these are the
+    cmp al, HDT_UP              ; kernel's cells reached one image further
+    je hd_page_up               ; out, with a verb in front of them
+    cmp al, HDT_DRAG
+    je hd_page_drag
+    cmp al, HDT_KEY
+    je hd_page_key
+    cmp al, HDT_PKG             ; the installer, for INSTALL.O88 (SPEC.md
+    je hd_pkgv                  ; 117.4): HDD.DRV's HDV_TOOL, forwarded
+    stc                         ; a verb from a newer resident than this image
+    ret                         ; - refuse it rather than run another one
+
+; -----------------------------------------------------------------------------
+; hd_tinit - HDT_INIT: who loaded us, and how to call back
+; in:  DX = resident code segment, SI = resident data segment,
+;      BX = hd_svc offset, CX = dispatcher offset
+; out: CF = 0
+;
+; CX IS NOT PKG_DISP and is not to be assumed: a resident running from the
+; HMA is assembled at DRV_ORG (SPEC.md 2.10.8) and its dispatcher is at
+; DRV_ORG + PKG_DISP. HD_ABI_VER 5 assumed 000Ch and its first service call
+; jumped into whatever the pool held below the resident.
+;
+; The ABI version was checked by the resident before this call (it is in our
+; header at +10), so there is nothing left to refuse on. It is still a
+; separate verb rather than something inferred at the first service call,
+; because a far pointer built lazily is a far pointer that can be built wrong
+; once and then used for the life of the image.
+; -----------------------------------------------------------------------------
+hd_tinit:
+    mov [hd_rseg], si
+    mov [hd_rsvc], bx
+    mov [hd_rdisp], cx
+    mov [hd_rdisp+2], dx
+    clc
+    ret
+
+; -----------------------------------------------------------------------------
+; HDT_FORMAT / HDT_INSTALL are NOT DISPATCHED any more, and that is a proof
+; rather than a guess: no resident has sent either since the page moved into
+; this image (SPEC.md 52.13, HD_ABI_VER 2 -> 3) - the page's own buttons open
+; the two windows with hd_tool_open - and the resident refuses any tool whose
+; HD_ABI_VER is not its own (hd_tool_check), so no resident that can load this
+; image ever sends them. They fall to the refusal below with any other verb.
+; -----------------------------------------------------------------------------
+
+; -----------------------------------------------------------------------------
+; THE SHARED PROLOGUE AND THE RETURN LADDER - drivers/os88drv.inc's OS88_ENT
+; and OS88_RET_LADDER (kernel.asm's kentc_bp and kret_*, one image further
+; out). `call os88_ent` banks AX..BP; a routine ends `jmp os88_r_bp` (or,
+; having pushed ES after it, `jmp os88_r_es`). Its rule is the include's: only
+; for a routine whose outputs are FLAGS or memory, and cold code only - ~100
+; cycles a call, which nothing in this image notices: it runs while a human
+; clicks, or between int 13h transfers whose own cost is milliseconds.
+;
+; HERE AND NOT ELSEWHERE, because of the alignment tuning below: the bytes in
+; front of hdsec.inc are what is tuned, and these two are 27 of them.
+; -----------------------------------------------------------------------------
+    OS88_ENT
+    OS88_RET_LADDER es
+
+%include "hdsec.inc"
+
+; =============================================================================
+; PAST THE SECTOR BUFFERS, AND THE TUNING. hdsec.inc pads to a 512 boundary
+; in front of hd_mbr, and every byte of that pad is a byte of every load of
+; this image. Code after the buffers costs no alignment, so what is IN FRONT
+; is chosen to end exactly on the boundary, and the rest sits here. It is a
+; tuning, not a rule: any change above moves it, and the cure is to move a
+; routine or a string across the buffers in one direction or the other, never
+; to pad. The claim is PARAGRAPHS (HDTOOL_PARA, SPEC.md 50.3.7), rounded by the
+; heap to its 512-byte granule, so every byte of pad is a byte of heap while
+; the tool is in.
+;
+; Its history, because the trade moved under it: three routines here (91
+; bytes) put the pad at zero while the claim was whole KB; INSTALL's log
+; (SPEC.md 117.4.1) and then the Install window's removal (52.10.4) left a pad
+; of 199, LEFT because it bought no KB. Driver size pass 1 freed ~200 bytes of
+; code in front and took the pad to 319, then re-tuned: hd_tshut, hd_tbusy and
+; hd_win_live (78 bytes) and ipkg.inc's log strings but one (241, the
+; HD_IPKG_TEXT include) moved in front of partw.inc - placed there because
+; that is where the compressed file came out smallest of the places tried -
+; and the pad is 0 again. #386 (logical drives, SPEC.md 52.4.1) added ~100
+; bytes in front and a pad of 397 with them; driver size pass 2 freed 48 and
+; moved the three routines back out here, at the end, where the file packs
+; smallest of four places tried: the pad is 11, the image 16,231 and the
+; claim 16,384 again. What is here: os88ui.inc's controls, ipkg.inc's code (and
+; hd_s_lmbr, the one string that did not fit) and those three routines.
+; =============================================================================
+; --- the shared controls (SPEC.md 20.5.1) -------------------------------------
+; %define OS88UI_CHK              ; the installer's Erase box (SPEC.md 52.10.15)
+%define OS88UI_ARM              ; os88ui_arm/fire/armed: the press/release
+%define OS88UI_NOGEST           ; ...and all three windows drive their own buttons
+                                ; through arm/fire/armed - the record-based
+                                ; gesture half is ~226 bytes nothing here
+                                ; calls (SPEC.md 20.5.1.3.4)
+%define OS88UI_NOBFIND          ; hit-tests its own rects: no os88ui_bfind (SPEC.md 20.5.1.3.4)
+%define OS88UI_NOGRADIO       ; check boxes only: no radio ring/dot (SPEC.md 13.15.3)
+%include "os88ui.inc"
+%include "ipkg.inc"             ; HDT_PKG (SPEC.md 117.4) - past the sector
+%include "drvchoice.inc"        ; dedicated setup driver choices
+                                ; buffers, where it costs no alignment
+
 ; -----------------------------------------------------------------------------
 ; hd_tshut - HDT_SHUT: nothing of ours left on screen, nothing of ours held
 ; in:  nothing
@@ -134,134 +270,5 @@ hd_win_live:
 .no:
     clc
     ret
-
-%define HD_IPKG_TEXT            ; ipkg.inc's log strings, in front of the
-%include "ipkg.inc"             ; buffers with these three routines: the
-%undef HD_IPKG_TEXT             ; tuning below
-
-%include "partw.inc"
-%include "fmt.inc"
-%include "tool.inc"
-%include "inst.inc"
-%include "os88rseq.inc"         ; os88_rseq: READ_AT's registers, READ_SEQ's walk
-%include "cppage.inc"
-
-; -----------------------------------------------------------------------------
-; hd_tentry - the dispatcher's landing site
-; in:  AL = an HDT_*; DS = CS = ours, ES = KERNEL_SEG
-; out: per the verb
-;
-; The kernel never calls this: HDD.DRV does, through the same `call bp / retf`
-; the kernel would have used, with BP = this offset out of our own header. So
-; the VERB is in AL, exactly as DRVV_* is on a driver's entry - BP is what the
-; dispatcher jumps to and can never also be what it means.
-; -----------------------------------------------------------------------------
-hd_tentry:
-    cmp al, HDT_INIT
-    je hd_tinit
-    cmp al, HDT_SHUT
-    je hd_tshut
-    cmp al, HDT_BUSY
-    je hd_tbusy
-    cmp al, HDT_PAINT
-    je hd_page_paint            ; the page is ours now (SPEC.md 52.13), and
-    cmp al, HDT_CLICK           ; the kernel's own registers came through
-    je hd_page_click            ; hd_tool_call untouched - so these are the
-    cmp al, HDT_UP              ; kernel's cells reached one image further
-    je hd_page_up               ; out, with a verb in front of them
-    cmp al, HDT_DRAG
-    je hd_page_drag
-    cmp al, HDT_KEY
-    je hd_page_key
-    cmp al, HDT_PKG             ; the installer, for INSTALL.O88 (SPEC.md
-    je hd_pkgv                  ; 117.4): HDD.DRV's HDV_TOOL, forwarded
-    stc                         ; a verb from a newer resident than this image
-    ret                         ; - refuse it rather than run another one
-
-; -----------------------------------------------------------------------------
-; hd_tinit - HDT_INIT: who loaded us, and how to call back
-; in:  DX = the resident's segment, BX = hd_svc's offset in it, CX = its
-;      dispatcher's offset in it
-; out: CF = 0
-;
-; CX IS NOT PKG_DISP and is not to be assumed: a resident running from the
-; HMA is assembled at DRV_ORG (SPEC.md 2.10.8) and its dispatcher is at
-; DRV_ORG + PKG_DISP. HD_ABI_VER 5 assumed 000Ch and its first service call
-; jumped into whatever the pool held below the resident.
-;
-; The ABI version was checked by the resident before this call (it is in our
-; header at +10), so there is nothing left to refuse on. It is still a
-; separate verb rather than something inferred at the first service call,
-; because a far pointer built lazily is a far pointer that can be built wrong
-; once and then used for the life of the image.
-; -----------------------------------------------------------------------------
-hd_tinit:
-    mov [hd_rseg], dx
-    mov [hd_rsvc], bx
-    mov [hd_rdisp], cx
-    mov [hd_rdisp+2], dx
-    clc
-    ret
-
-; -----------------------------------------------------------------------------
-; HDT_FORMAT / HDT_INSTALL are NOT DISPATCHED any more, and that is a proof
-; rather than a guess: no resident has sent either since the page moved into
-; this image (SPEC.md 52.13, HD_ABI_VER 2 -> 3) - the page's own buttons open
-; the two windows with hd_tool_open - and the resident refuses any tool whose
-; HD_ABI_VER is not its own (hd_tool_check), so no resident that can load this
-; image ever sends them. They fall to the refusal below with any other verb.
-; -----------------------------------------------------------------------------
-
-; -----------------------------------------------------------------------------
-; THE SHARED PROLOGUE AND THE RETURN LADDER - drivers/os88drv.inc's OS88_ENT
-; and OS88_RET_LADDER (kernel.asm's kentc_bp and kret_*, one image further
-; out). `call os88_ent` banks AX..BP; a routine ends `jmp os88_r_bp` (or,
-; having pushed ES after it, `jmp os88_r_es`). Its rule is the include's: only
-; for a routine whose outputs are FLAGS or memory, and cold code only - ~100
-; cycles a call, which nothing in this image notices: it runs while a human
-; clicks, or between int 13h transfers whose own cost is milliseconds.
-;
-; HERE AND NOT ELSEWHERE, because of the alignment tuning below: the bytes in
-; front of hdsec.inc are what is tuned, and these two are 27 of them.
-; -----------------------------------------------------------------------------
-    OS88_ENT
-    OS88_RET_LADDER es
-
-%include "hdsec.inc"
-
-; =============================================================================
-; PAST THE SECTOR BUFFERS, AND THE TUNING. hdsec.inc pads to a 512 boundary
-; in front of hd_mbr, and every byte of that pad is a byte of every load of
-; this image. Code after the buffers costs no alignment, so what is IN FRONT
-; is chosen to end exactly on the boundary, and the rest sits here. It is a
-; tuning, not a rule: any change above moves it, and the cure is to move a
-; routine or a string across the buffers in one direction or the other, never
-; to pad. The claim is PARAGRAPHS (HDTOOL_PARA, SPEC.md 50.3.7), rounded by the
-; heap to its 512-byte granule, so every byte of pad is a byte of heap while
-; the tool is in.
-;
-; Its history, because the trade moved under it: three routines here (91
-; bytes) put the pad at zero while the claim was whole KB; INSTALL's log
-; (SPEC.md 117.4.1) and then the Install window's removal (52.10.4) left a pad
-; of 199, LEFT because it bought no KB. Driver size pass 1 freed ~200 bytes of
-; code in front and took the pad to 319, then re-tuned: hd_tshut, hd_tbusy and
-; hd_win_live (78 bytes) and ipkg.inc's log strings but one (241, the
-; HD_IPKG_TEXT include) moved in front of partw.inc - placed there because
-; that is where the compressed file came out smallest of the places tried -
-; and the pad is 0 again. What is left here: os88ui.inc's controls and
-; ipkg.inc's code (and hd_s_lmbr, the one string that did not fit).
-; =============================================================================
-; --- the shared controls (SPEC.md 20.5.1) -------------------------------------
-; %define OS88UI_CHK              ; the installer's Erase box (SPEC.md 52.10.15)
-%define OS88UI_ARM              ; os88ui_arm/fire/armed: the press/release
-%define OS88UI_NOGEST           ; ...and all three windows drive their own buttons
-                                ; through arm/fire/armed - the record-based
-                                ; gesture half is ~226 bytes nothing here
-                                ; calls (SPEC.md 20.5.1.3.4)
-%define OS88UI_NOBFIND          ; hit-tests its own rects: no os88ui_bfind (SPEC.md 20.5.1.3.4)
-%define OS88UI_NOGRADIO       ; check boxes only: no radio ring/dot (SPEC.md 13.15.3)
-%include "os88ui.inc"
-%include "ipkg.inc"             ; HDT_PKG (SPEC.md 117.4) - past the sector
-                                ; buffers, where it costs no alignment
 
     OS88_DRV_END

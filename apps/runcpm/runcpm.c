@@ -89,9 +89,18 @@
 /* THE WINDOW'S CLASS (SPEC.md 11.104): cell columns on byte boundaries (the
  * default - blit1, scroll and font_run's single-store path all want it); we
  * paint every pixel, so a repaint is not a white flash followed by 25 bands
- * (OWNBG); the wake is the slice driver's entry (74.1). */
+ * (OWNBG); the wake is the slice driver's entry (74.1). TWO COLOURS (1BPP,
+ * SPEC.md 11.96.17), from birth and on every adapter: the terminal is white
+ * fills, blit1 bands and font_run cells in OS88_BLACK/OS88_WHITE either way
+ * round, and the About panel is the same three - there is no grey and no
+ * colour anywhere in it. It only means something once WF_SAVEU is promised
+ * (rc_promise, SPEC.md 74.7), and then it is what makes the cache FIT on a
+ * VGA: the framed 640x200 content is 64,000 bytes at four planes before the
+ * header and the edge columns, which put it past wm_su_kb's 64,512, and
+ * ~16KB at one; the fullscreen 640x480 face is ~150KB at four and ~38KB at
+ * one. WF_SAVEU is NOT here: it is a mode. */
 static struct os88_class rc_cls = {
-    OS88_CLASS_LEN, OS88_WF_OWNBG,
+    OS88_CLASS_LEN, OS88_WF_OWNBG | OS88_WF_1BPP,
     os88_t_paint, os88_t_onkey, os88_t_onclick, os88_t_about, os88_t_onwake,
     0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -164,6 +173,10 @@ static void rc_boot(void);
  * shim. Near cdecl; the register file is rc_z (rccpm.c). The host harness
  * models them in C. */
 int  rc_run(int n);
+int  rc_run8080(int n);
+int  rc_has8080(void);
+static int rc_native;                        /* current transient only */
+static int rc_ldnative;                      /* requested loader, until success */
 int  rc_rd(unsigned a);
 int  rc_rd16(unsigned a);
 void rc_wr(unsigned a, int v);
@@ -266,6 +279,13 @@ static int rc_key_pop(void)
 #define RC_WIN_W   (RC_COLS * 8 + 2)
 #define RC_WIN_H   (OS88_TITLE_H + RC_ROWS * RC_CELLH + 1)
 
+/* the frame on each adapter kind (os88_wm_prefer, SPEC.md 11.100.1): KEPT by
+ * the kernel, so a static - one frame, clamped by each display, so a drag
+ * onto a 200-row CGA refits it as a CGA primary's launch is (the audit's K3) */
+static int rc_pref[6] = {
+    RC_WIN_W, RC_WIN_H, RC_WIN_W, RC_WIN_H, RC_WIN_W, RC_WIN_H
+};
+
 static const char rc_title[] = "RunCPM";
 
 /* The kernel bar shows the instance name unless a menu set says otherwise
@@ -337,11 +357,9 @@ static void rc_banner(void)
     rc_puts("\033[2J\033[H"                  /* _clrscr (abstraction_runvt.h) */
             "  CP/M Emulator v" RC_VERSION " by Marcelo Dantas\r\n"
             "      Built Jul 21 2026 - 20:43:19\r\n"     /* upstream e698e8a */
-            "----------------------------------------\r\n"
-            "CPU is "
-            "8086 native"                    /* CPU_IS: not cpu1.h's 'Model 1' */
-            "\r\n");                        /* ONE call: the lines are one
-                                              * literal */
+            "----------------------------------------\r\n");
+    rc_puts(rc_has8080() ? "CPU is NEC V20/V30 (Alt-N: native 8080)\r\n"
+                         : "CPU is 8086 native\r\n");
     /* Z80estimateClock() prints its two lines here - measured in slices
      * (rc_clock_step), so the rest of the banner follows from there */
 }
@@ -546,6 +564,7 @@ static int rc_clock_step(void)
  * ========================================================================*/
 static void rc_boot(void)
 {
+    rc_native = 0;                           /* the CCP always uses the Z80 */
     rc_puts(RC_CCPHEAD);
     ovl_patch_cpm();                         /* cold: IOBYTE and DSKByte too.
                                               * The module is an eager part
@@ -601,12 +620,22 @@ static void rc_program_end(void)
  * slice ended early (blocked, program end, HALT). */
 static int rc_slice(void)
 {
-    int n = rc_slice_n, r;
+    /* Native credits count blocks of up to eight loop iterations. Keep a
+     * native wake bounded independently of the interpreter's learned budget. */
+    int n = rc_native ? 64 : rc_slice_n, r;
     while (n > 0) {
-        r = rc_run(n);
+        r = rc_native ? rc_run8080(n) : rc_run(n);
         n = rc_z.cnt;
         if (r == RC_RUN_SLICE)
             return 1;
+        if (r == RC_RUN_BAD8080) {
+            rc_puts("\r\nUnsupported 8080 opcode at ");
+            rc_puthex16(rc_z.pc);
+            rc_crlf();
+            rc_status = RC_ST_RESTART;
+            rc_program_end();
+            return 0;
+        }
         if (r == RC_RUN_HALT) {
             /* cpu1.h 0x76: Status = STATUS_EXIT, exactly as BIOS BOOT - so
              * main.c's exit path follows (the "\r\n", wave 3's self-close);
@@ -805,6 +834,7 @@ static int ovl_load_go(void)                 /* module code: 0 = the module
     }
     rc_zzcopy_in(0x0100, rc_zseg, off, n);   /* down to the TPA: dst < src,
                                               * ascending, overlap-safe */
+    rc_native = rc_ldnative;
     rc_run_program();
     return 1;
 }
@@ -844,7 +874,7 @@ static void rc_load_prompt(void)
     rc_ldlen = 0;
     rc_ldmode = RC_LD_PROMPT;
     rc_ldprev = rc_mode;
-    rc_puts("\r\nLoad .COM: ");
+    rc_puts(rc_ldnative ? "\r\nLoad 8080 .COM: " : "\r\nLoad .COM: ");
 }
 
 /* does the machine want the next wake? (SPEC.md 74.1: only while it works -
@@ -863,6 +893,59 @@ static int rc_wants_wake(void)
 }
 
 /* ==========================================================================
+ * THE RAISE CACHE, AS A MODE (SPEC.md 74.7, 11.96.1)
+ *
+ * WF_SAVEU promises "my content does not change while I am not drawing". A
+ * terminal keeps that in one state: the machine STOPPED - the CP/M program
+ * blocked in a console read with an empty ring (RC_M_BLOCKED), or nothing
+ * loaded at all (RC_M_IDLE), no loader read pending - AND the glass caught
+ * up with the model (!rc_dirty_any). Then nothing moves a pixel: the cursor
+ * is an inverse cell folded into its row and does not blink, the bell is a
+ * tone, and a slice runs only once a wake is wanted. So a cover, a minimize
+ * or a raise (SPEC.md 11.96.4/11.96.5) puts the screen back from the
+ * kernel's copy - a full TE screen is 26 calls / 1,903 cells, ~1.9 s on the
+ * target, and the copy is a blit.
+ *
+ * THE DIRTY TEST IS NOT OPTIONAL. os88_onwake's flush arms the clip first,
+ * and a WHOLLY covered window answers CF=1 and draws nothing, leaving the
+ * model ahead of the glass - and wm_clip_set drops the cache only when it
+ * arms a visible region (SPEC.md 11.96.18), so a cache from before would put
+ * back a screen missing that output. Dirty, the promise is not made; the
+ * expose's paint flushes and then makes it.
+ *
+ * WITHDRAWN BEFORE ANY SLICE RUNS: the only ways out of a stopped machine
+ * are os88_onkey's (a key flips BLOCKED to RUN; Enter at the loader's
+ * prompt queues the read; Esc hands back a BLOCKED that a queued key makes
+ * RUN), and it answers this at its end with the lock still held. The top of
+ * os88_onwake says it again for any other kick, before the slice. The
+ * kernel is asked only when the answer CHANGES - rc_prom is what it was
+ * last told, and the class is born without the flag, as a static is born 0.
+ * ========================================================================*/
+static int rc_prom;
+
+static int rc_still(void)
+{
+    if (rc_mode != RC_M_BLOCKED && rc_mode != RC_M_IDLE)
+        return 0;                            /* running, measuring, leaving */
+    if (rc_ldmode == RC_LD_LOAD)
+        return 0;                            /* the loader's read is owed */
+    if (rc_dirty_any)
+        return 0;                            /* the glass is behind */
+    return 1;
+}
+
+/* rc_promise - tell the kernel what is true now, if it changed. LOCK HELD
+ * (SPEC.md 20.6 rule 7: the withdrawal frees the cache's claim) */
+static void rc_promise(void *win)
+{
+    int want = rc_still();
+    if (want == rc_prom)
+        return;
+    rc_prom = want;
+    os88_wm_flag(win, OS88_WFB_SAVEU, want);
+}
+
+/* ==========================================================================
  * THE CALLBACKS
  * ========================================================================*/
 
@@ -877,6 +960,15 @@ void os88_onwake(void *win)
                                               * machine is paused, the glass
                                               * is the panel's; its close
                                               * re-kicks (rcabout.c) */
+    if (rc_prom && !rc_still()) {           /* work, and still promised: the
+                                             * withdrawal goes BEFORE the
+                                             * slice can move the model
+                                             * (74.7). os88_onkey normally
+                                             * said it already */
+        os88_gfx_lock();
+        rc_promise(win);
+        os88_gfx_unlock();
+    }
     if (rc_ldmode == RC_LD_LOAD) {
         rc_ldmode = 0;
         ovl_load_go();                       /* the floppy, with no lock held.
@@ -914,7 +1006,7 @@ void os88_onwake(void *win)
         else
             ex = rc_slice();
         dt = os88_ticks() - t;
-        if (!ex) {
+        if (!ex || rc_native) {
             /* an early end says nothing about the machine's speed */
         } else if (dt == 0) {
             if (++rc_sl_fast >= 4) {
@@ -939,6 +1031,15 @@ void os88_onwake(void *win)
         os88_gfx_lock();
         if (os88_wm_clip_set(win) == 0)     /* something of us shows */
             rc_flush(win);
+        rc_promise(win);                    /* stopped and caught up: the
+                                             * raise cache (74.7) */
+        os88_gfx_unlock();
+    } else if (rc_prom != rc_still()) {     /* nothing drawn, and the answer
+                                             * moved (a read that echoed
+                                             * nothing): once, under a lock
+                                             * taken only for it */
+        os88_gfx_lock();
+        rc_promise(win);
         os88_gfx_unlock();
     }
     rc_bell_service();
@@ -1024,6 +1125,8 @@ void os88_paint(void *win)
                                              * that (a menu dropped over the
                                              * window, a drag): drawn again
                                              * from the live geometry */
+    rc_promise(win);                        /* an expose that caught the
+                                             * glass up promises (74.7) */
     if (rc_wants_wake())
         os88_wm_wake(win);                  /* every callback kicks (71) */
 }
@@ -1039,6 +1142,7 @@ void os88_paint(void *win)
  * owns F and Esc); Alt+L the debug loader. */
 #define RC_SCAN_ALT_F 0x21
 #define RC_SCAN_ALT_L 0x26
+#define RC_SCAN_ALT_N 0x31
 #define RC_SCAN_ALT_C 0x2E                  /* the flush counters, toasted
                                              * (docs/plans/completed/RUNCPM-PORT-PLAN.md
                                              * 'Verification': calls / cells /
@@ -1125,12 +1229,17 @@ void os88_onkey(int ascii, int scan, void *win)
         }
         return;
     }
-    if (ascii == 0 && scan == RC_SCAN_ALT_L) {
+    if (ascii == 0 && (scan == RC_SCAN_ALT_L || scan == RC_SCAN_ALT_N)) {
         /* the debug loader: when nothing runs, or the machine waits for a
          * key (the CCP at its prompt - the .COM runs in its place and a
          * RET warm-boots back to it), and no read is pending */
         if ((rc_mode == RC_M_IDLE || rc_mode == RC_M_BLOCKED) && rc_ldmode == 0) {
-            rc_load_prompt();
+            rc_ldnative = scan == RC_SCAN_ALT_N;
+            if (rc_ldnative && !rc_has8080()) {
+                rc_say("Needs NEC V20/V30");
+            } else {
+                rc_load_prompt();
+            }
             rc_flush(win);                  /* the lock is held here */
         }
         return;
@@ -1156,6 +1265,9 @@ void os88_onkey(int ascii, int scan, void *win)
                                              * machine, or rc_ld_back hands
                                              * it back and retries then */
     }
+    rc_promise(win);                        /* a key that starts the machine
+                                             * WITHDRAWS, here, before the
+                                             * wake it posts (74.7) */
     if (rc_wants_wake())
         os88_wm_wake(win);
 }
@@ -1278,6 +1390,7 @@ void *os88_main(void)
     if (win == 0)
         return 0;
     rc_win = win;
+    os88_wm_prefer(win, rc_pref);
     os88_menu_set(win, (struct os88_menuset *)&rc_kmenus);
     rc_fs_init();                           /* bank the launch folder */
     return win;                             /* the first paint kicks */

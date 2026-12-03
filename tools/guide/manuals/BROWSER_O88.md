@@ -22,6 +22,8 @@ file. A picture that is a map takes you to the place you click on it. A picture 
 It cannot open secure (`https`) sites by
 itself, because the encryption they use would take minutes on this machine.
 The os8088 web proxy, running on a modern computer, does that work for it.
+On CGA, each horizontal picture pixel takes two screen columns so the picture
+appears closer to its original proportions.
 
 ![The Browser showing its own manual page, opened from the floppy.](shot:browser-window){full}
 
@@ -239,6 +241,8 @@ The toolbar says **Saved**, or **Save failed**. With no page loaded it says
   breaks, or that ends short of the length its server announced. Past 400 links it says
   **Links limited**. A table shows at most eight columns, and a page at most
   eight forms.
+- On CGA and Hercules, the Browser uses Atkinson dithering for still pictures.
+  Animations use an ordered pattern. Scrolling reuses the converted picture.
 - Pictures are kept in memory while their page is shown, in expanded memory
   (EMS) too when the machine has a board, and then in a file in the
   `SYSTEM/APPDATA/BRCACHE` folder of the Browser's disk. A picture there is

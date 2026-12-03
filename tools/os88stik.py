@@ -58,8 +58,7 @@ V2MAX = 63                      # ...which holds a cell below this, or 0xFF
 CFG_SIG = b"O88CFG\0\0"
 CFG_GEN_V = 3
 CFG_REC0 = 10
-CFG_FBUF = 164                  # SPEC.md 2.8.7: a file this size or less
-                                # carries no trailer the boot will read.
+CFG_FBUF = 208                  # Largest settings head written by kern_big.
                                 # kern_big's - the only kernel that reads a
                                 # trailer - and DERIVED there (driver.inc), so
                                 # tests/unit/t_stik.py evaluates the kernel's
@@ -71,7 +70,18 @@ CFG_FBUF = 164                  # SPEC.md 2.8.7: a file this size or less
                                 # later size passes, until #396's 'KL'
                                 # keyboard layout key: every Sticky App
                                 # fixture was then one byte too short to
-                                # carry a trailer, and five rows failed
+                                # carry a trailer, and five rows failed -
+                                # and 164 until #412's 'ZP' Zip port pin and
+                                # SPEC.md 136.4's 'WP' wallpaper key, five
+                                # bytes each (a CFR_HDR and one byte), which
+                                # did it again to nine rows - and 174 until
+                                # #410's 'JS' joystick blob (24 bytes: a
+                                # CFR_HDR and DRV_JBLOB_SZ 20; main left
+                                # this at 164 when it landed) - and 198
+                                # until #413's 'P1' PC1 refresh byte (31.10.5,
+                                # five bytes; main's own 198 is 193 + 'P1',
+                                # 203 includes 'WP'), then 'CI' (39.6)
+CFG_SC_MIN = 203                # Keep reading trailers emitted before the CI key.
 CFG_MAXFILE = 4096              # ...and one this size or more is refused
 
 # --- SPEC.md 110.5 ------------------------------------------------------------
@@ -371,13 +381,9 @@ def cfg(rows=(), pins=None, head=None, cells=None):
             raise DiaError("'DZ' holds DESK_SC0 + one cell a row")
         sx = sx_block(cells)
     tail = sx + b"".join(rows) + pins + b"SC" + bytes([SC_VER, len(rows)])
-    # A file of CFG_FBUF or less is never read for a trailer (ovl_sc_load's
-    # first compare). The kernel's own writer cannot make one - it rewrites
-    # EVERY key, so its head alone is CFG_FBUF (SPEC.md 26.8.6) - but a
-    # fixture's head is only the keys the test asked for, and one row behind
-    # the bare head stopped clearing it when #249's 'TP' grew CFG_FBUF to
-    # 163. So pad AFTER the terminator, which both readers stop at: the
-    # settings reader at the `dw 0`, the trailer reader from the END.
+    # Kernel writers emit every settings key. Pad a shorter fixture head
+    # after its terminator so even readers using the current full-head size
+    # as a trailer cutoff find this file's footer.
     head += bytes(max(0, CFG_FBUF + 1 - len(head) - len(tail)))
     out = head + tail
     if len(out) >= CFG_MAXFILE:
@@ -420,7 +426,7 @@ def parse_cfg_v2(data):
     bytes) and `trailer`."""
     data = bytes(data)
     none = {"head": data, "rows": [], "pins": None, "trailer": False}
-    if len(data) <= CFG_FBUF or len(data) >= CFG_MAXFILE:
+    if len(data) <= CFG_SC_MIN or len(data) >= CFG_MAXFILE:
         return none
     end = len(data) - 4 - DESK_SC0
     if end < 0 or data[-4:-2] != b"SC" or data[-2] != 2:
@@ -863,14 +869,14 @@ DESKCLOK_FACES = ("Classic", "Memphis '80", "Neon '90", "Mono Digital",
 DESKCLOK_ANALOG = 3              # faces 0..2 have hands
 DESKCLOK_SIZES = ("Small", "Medium", "Large")
 DESKCLOK_SZW = ((80, 112, 152), (96, 128, 176))   # a face's width: dial, digital
-DESKCLOK_STIK_BSS = 5088         # deskclok.asm's DK_BSS: its own state first
-DESKCLOK_BSS_WIN = 251           # dw the clock's window
-DESKCLOK_BSS_CW = 271            # dw the card's width...
-DESKCLOK_BSS_CH = 273            # dw ...and height
-DESKCLOK_BSS_RING = 382          # db 0 quiet, 1 ringing, 2 rung out
-DESKCLOK_BSS_SNZ = 383           # db snoozed
-DESKCLOK_BSS_SWIN = 388          # dw the settings window, 0 none
-DESKCLOK_BSS_AWIN = 431          # dw the alarm window, 0 none
+DESKCLOK_STIK_BSS = 5104         # deskclok.asm's DK_BSS: its own state first
+DESKCLOK_BSS_WIN = 255           # dw the clock's window
+DESKCLOK_BSS_CW = 275            # dw the card's width...
+DESKCLOK_BSS_CH = 277            # dw ...and height
+DESKCLOK_BSS_RING = 386          # db 0 quiet, 1 ringing, 2 rung out
+DESKCLOK_BSS_SNZ = 387           # db snoozed
+DESKCLOK_BSS_SWIN = 392          # dw the settings window, 0 none
+DESKCLOK_BSS_AWIN = 435          # dw the alarm window, 0 none
 DESKCLOK_BSS_COK = 136           # db the face cache holds the face
 
 

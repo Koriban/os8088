@@ -3037,7 +3037,7 @@ bri_kput:
     mov [es:di + S_COLS], al
     mov al, [si+IT_ROWS]
     mov [es:di + S_ROWS], al
-    mov al, [bri_mono]
+    call bri_cachemode
     mov [es:di + S_MONO], al
     push bx
     mov cl, [br_ik]
@@ -3108,6 +3108,16 @@ bri_kput:
     or byte [br_icstate], ICS_OFF
     jmp short .ret
 
+; AL = the stored depth and aspect. Two small pictures can have the same
+; rounded cell box with different sample columns on CGA and Hercules.
+bri_cachemode:
+    mov al, [bri_mono]
+    cmp byte [br_pic_kind], VID_CGA
+    jne .out
+    or al, 2
+.out:
+    ret
+
 ; IE_CACHED - the kept copy (SPEC.md 71.28): the box sized from the slot's
 ; picture, as the header would size it, and, when it is the box the copy was
 ; made for, the entry IS_DISK on the file's copy, the record written and the
@@ -3135,7 +3145,7 @@ bri_ucached:
     mov al, [bri_br]
     cmp al, [es:di + S_ROWS]
     jne .fetch
-    mov al, [bri_mono]
+    call bri_cachemode
     cmp al, [es:di + S_MONO]
     jne .fetch
     cmp word [br_ibase], 0
@@ -3292,6 +3302,7 @@ bri_uprep:
     mov [bri_newp], bx
     add ax, [bri_apar]
     mov [bri_lzwp], ax              ; the table past the block
+    call bri_atprep
     mov byte [br_ie], IE_DEC
     ret
 .still0:
@@ -3312,6 +3323,7 @@ bri_uprep:
     mov [bri_lzwp], dx              ; the table after the staged file...
     add dx, BRI_LZWPAR
     mov [bri_newp], dx              ; ...and the new copy after the table
+    call bri_atprep
     mov byte [br_ie], IE_DEC
     ret
 .none:
@@ -3367,6 +3379,10 @@ bri_size:
     shl ax, 1
     mov bx, BRI_TWMAX
     sub bx, ax                      ; BX = the widest picture
+    cmp byte [br_pic_kind], VID_CGA
+    jne .width
+    shr bx, 1                       ; fit in logical pixels, before doubling:
+.width:                             ; even a saturated bri_tw cannot wrap
     mov cx, [bri_tw]
     cmp cx, bx
     jbe .wok
@@ -3377,6 +3393,10 @@ bri_size:
     mov [bri_th], ax
     mov [bri_tw], bx
 .wok:
+    cmp byte [br_pic_kind], VID_CGA
+    jne .height
+    shl word [bri_tw], 1            ; now bounded by the device-space maximum
+.height:
     mov al, [bri_bord]
     xor ah, ah
     shl ax, 1
@@ -3615,6 +3635,7 @@ bri_dec:
     mov ax, [bri_newp]
     call far [br_im_r_imgsub]
     mov [bri_news], dx
+    call bri_atstart
     call bri_plans
     jc .stale
     call bri_colmap
@@ -3651,6 +3672,8 @@ bri_dec:
     call OSAPI_TASK_YIELD
     jmp .done
 .drawn:
+    call bri_atfinish
+    jc .stale
     cmp byte [bri_apend], 0
     jne .inplace                    ; written where it stays (71.29)
     call bri_movedown
@@ -3724,7 +3747,9 @@ bri_plans:
     mov [es:di+1], ah
     mov [es:di+2], dl
 .t1:
-    call px_t1for                   ; AL = t1
+    call px_t1light                 ; AL = ordered threshold, DL = luminance
+    sub dl, 128
+    mov [es:bri_atlight + bx], dl
     mov [es:bri_t1 + bx], al
     pop dx
     pop ds
@@ -3732,11 +3757,13 @@ bri_plans:
 .white:
     mov word [es:di], 0x0F0F
     mov byte [es:di+2], 0
+    mov byte [es:bri_atlight + bx], 127
     mov byte [es:bri_t1 + bx], 64
     jmp .n
 .black:
     mov word [es:di], 0
     mov byte [es:di+2], 0
+    mov byte [es:bri_atlight + bx], -128
     mov byte [es:bri_t1 + bx], 0
 .n:
     add di, 3
@@ -4181,6 +4208,11 @@ bri_trowfill:
 ; is c2 when BAYER8[y & 7][x & 7] < t, else c1 (lit when < t1, in 1bpp), with
 ; x and y counted from the box's corner. All kept
 bri_convrow:
+    cmp byte [cs:bri_atmode], BA_STREAM
+    je bri_atpaint
+    cmp byte [cs:bri_atmode], BA_STAGE
+    je bri_atcollect
+bri_convordered:
     push ax
     push bx
     push cx
@@ -4290,6 +4322,7 @@ bri_movedown:
 
 %include "brimage_anim.inc"
 %include "brimage_px.inc"
+%include "bratkinson.inc"
 
 ; =============================================================================
 ; SHARED SOURCE: PiXEL's plan search, its 1bpp threshold and the Bayer table

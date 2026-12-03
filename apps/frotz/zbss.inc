@@ -258,4 +258,40 @@ ZEXEC_SLACK  equ 1684                         ; 84
                                             ;   into the .PIX claim, 0 = none
                                             ;   yet (zpic.inc)
 
-ZF_BSS_TOTAL equ 1808
+%define zf_prom    (os88_image_end + 1808)  ; byte: what the kernel was last
+                                            ;   told about WF_SAVEU - 1 = the
+                                            ;   raise cache is PROMISED, the
+                                            ;   worker blocked on a key with
+                                            ;   nothing owed (zio.inc's
+                                            ;   zi_promise, SPEC.md 61.16).
+                                            ;   0 is the class's own answer,
+                                            ;   as bss is born zero
+%define zw_tint    (os88_image_end + 1809)  ; byte: this story has asked for a
+                                            ;   colour (zw_colour) since it was
+                                            ;   loaded, so its glass may hold a
+                                            ;   third one and WF_1BPP would be
+                                            ;   a lie (SPEC.md 11.96.17)
+
+%define zt_busy    (os88_image_end + 1810)  ; byte: 1 while zt_print_ret is
+                                            ;   decoding. Its cursor is bss and
+                                            ;   it is NOT reentrant, so
+                                            ;   zw_status does not re-capture
+                                            ;   the name under it (SPEC.md
+                                            ;   61.17)
+
+; Fullscreen scrollback. Only a single glyph row is staged; the document
+; stays in the existing history ring. DS and ES remain valid on kern_mega.
+%define zr_fsi        (os88_image_end + 1811)          ; FSI_SIZE
+%define zr_fontseg    (zr_fsi + FSI_SIZE)
+%define zr_font       (zr_fontseg + 2)
+%define zr_range      (zr_font + 2)
+%define zr_livelen    (zr_range + 2)
+%define zr_live       (zr_livelen + 2)                 ; ZW_MAXCOL bytes
+%define zr_top        (zr_live + ZW_MAXCOL)
+%define zr_last       (zr_top + 2)
+%define zr_origin     (zr_last + 2)
+%define zr_soft       (zr_origin + 2)
+%define zr_chars      (zr_soft + 1)                    ; ZR_COLS
+%define zr_band       (zr_chars + ZR_COLS)             ; ZR_COLS * 8
+
+%define ZF_BSS_TOTAL (1811 + FSI_SIZE + 8 + ZW_MAXCOL + 6 + 1 + ZR_COLS*9)

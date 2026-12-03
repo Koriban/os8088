@@ -358,7 +358,9 @@ vid_clk_hx  dw (SCREEN_W-(MENU_CLK_W+14)) & 0FFF8h
                                 ; boundary, which is what lets the bar's three
                                 ; segments be whole numbers of 8px cells and
                                 ; font_run's single-pass path reach them
-vid_ymax    dw SCREEN_H-18      ; lowest y a title bar may be dragged to
+                                ; (vid_ymax, the lowest y a title bar may be
+                                ; dragged to, went: ui_drag computes it from
+                                ; the DESKTOP's [vid_h], SPEC.md 39.16.1.1)
 vid_popmax  dw MENU_POPMAX      ; pull-down items that fit under the bar, and
                                 ; a CONSTANT: vid_apply used to compute
                                 ; min((h-22)>>4, MENU_POPMAX) and every
@@ -379,6 +381,7 @@ vid_desk_zx dw SCREEN_W-DESK_ZXOFF ; the desktop grid's cell 0: its left
                                 ; written here every vid_apply and read by
                                 ; nothing at all.
 
+vid_cgaink  db 15               ; desktop mode-6 RGBI (1..15); splash default white
 vid_kind    db VID_VGA          ; VID_VGA / VID_HERC / VID_CGA / VID_EGA
 vid_mono    db 0                ; 1bpp adapter? This is what routes every
                                 ; draw through the software renderer (32/39.5)
@@ -715,13 +718,20 @@ section .text
   %error "[vid_planes_w] must follow [vid_planes]: menu_drop documents the 0x0404 a word read of the byte picks up, and that sentence is only true while the _w twin is the byte after it"
 %endif
 %endif
+%ifdef GFX_VGA
+ %define VDS_PLANAR             ; a kernel with a question to ask below
+%elifdef VID_EXT
+ %define VDS_PLANAR
+%endif
 vid_depth_set:
+%ifdef VDS_PLANAR
     push ax                     ; the header says "clobbers: flags", and AL is
                                 ; the argument two callers read back after the
                                 ; call (vid_ctx_act's `cmp al, [vid_kind]` is
                                 ; the tight one). Two bytes could be had by
                                 ; dropping this pair; they are a contract
                                 ; change and are not taken.
+%endif
 %ifdef VID_EXT
     cmp al, VID_VESA            ; SPEC.md 120.4: colour ([vid_mono] = 0), the
     jne .notext                 ; DEPTH for a plane count, and the hook armed
@@ -753,13 +763,18 @@ vid_depth_set:
                                 ; flag. Do not put a flag-setting instruction
                                 ; in this gap.
 %endif
+%ifdef VDS_PLANAR
     mov ax, 0x0101              ; 1bpp: AL -> [vid_mono], AH -> [vid_planes].
-%ifdef GFX_VGA
+ %define VDS_SRC ax
+%else                           ; ...and with no question (kern_small: a CGA
+ %define VDS_SRC word 0x0101    ; or a Hercules on every machine) the pair is
+%endif                          ; an immediate, and AX is never touched
+%ifdef GFX_VGA                  ; (kernel size pass 21, -2 there)
     jb .st                      ; The software renderer IS the direct path
     mov ax, 0x0400              ; there (SPEC.md 39.5); a VGA is 0 and 4.
 .st:
 %endif
-    mov [vid_mono], ax          ; ONE word store for the pair the %if above
+    mov [vid_mono], VDS_SRC     ; ONE word store for the pair the %if above
                                 ; pins side by side - so an ISR can no longer
                                 ; observe mono=1 with planes=4 between two
                                 ; byte writes, which the three stores it
@@ -773,7 +788,9 @@ vid_depth_set:
                                 ; becomes 0. `cbw` is 8086.
     mov [vid_planes_w], ax
 %endif
+%ifdef VDS_PLANAR
     pop ax
+%endif
     ret
 
 ; VID_APPLY %1, %2 - %1_apply, WRITTEN ONCE (kernel size pass 14). Nothing
@@ -896,10 +913,11 @@ vid_depth_set:
                                 ; is a byte cheaper than `mov word [m], 0`
 
     mov ax, [vid_h]             ; --- the heights that are NOT the display's
-    sub ax, TITLE_H
-    mov [vid_ymax], ax
+                                ; (vid_ymax, vid_h - TITLE_H, was stored here
+                                ; between two subs that are now one: SPEC.md
+                                ; 39.16.1.1)
 %ifdef DOCK_OPT
-    sub ax, DOCK_H - TITLE_H    ; the BOTTOM strip's band, which is what the
+    sub ax, DOCK_H              ; the BOTTOM strip's band, which is what the
     mov [vid_dock_y0], ax       ; loading screen and an fsx bracket's borrowed
                                 ; geometry want. dock_geom corrects all of it
                                 ; for the strip the user chose, and it is NOT
@@ -907,7 +925,7 @@ vid_depth_set:
                                 ; from the splash's first tick, while dock.inc
                                 ; is still on the floppy
 %else
-    sub ax, DOCK_H - TITLE_H
+    sub ax, DOCK_H
     mov [vid_dock_y0], ax
     add ax, 3
     mov [vid_dock_ty0], ax
@@ -1342,6 +1360,9 @@ vid_setmode:
                                 ; (0000:0465 = 0040:0065, segment 0 being a byte
                                 ; cheaper to load - size pass 9)
     mov [vid_cgamode], al       ; vid_wipe each load their own
+    cmp byte [vid_cgaink], 15   ; the BIOS just installed white
+    je .nocga
+    call vid_ink_apply
 .nocga:
 %ifdef GFX_VGA
     ; THE TWO PLANAR ARMS CLEAR A0000 THEMSELVES (SPEC.md 39.23) - the ROM's
@@ -1567,6 +1588,37 @@ vid_cga_equip:
 .out:
     pop ds
     pop ax
+    ret
+
+; Apply a desktop mode-6 ink without re-entering the mode or touching VRAM.
+; AH=12h/BL=10h leaves BL alone on an original XT BIOS. Probe the physical
+; card here: VID_CGA can equally mean a forced VGA or a 64 KB EGA.
+; The mode-change and panel frames bank registers. Boot keeps its count in CH.
+vid_ink_apply:
+    push cx
+    mov ax, 0x1200              ; full AX keeps following hot addresses at their XT parity
+    mov bl, 0x10
+    int 0x10
+    mov al, [vid_cgaink]
+    cmp bl, 0x10
+    jne .planar
+    mov dx, 0x3D9
+    out dx, al
+    jmp short .done
+.planar:
+    test al, 8                  ; RGBI bit 3 -> 200-line palette bit 4
+    jz .reg
+    add al, 8
+.reg:
+    mov bh, al
+    mov bl, 15                  ; mode-6 BIOS palettes alias nonzero entries
+.alias:                         ; to the same ink. Preserve black and overscan.
+    mov ax, 0x1000
+    int 0x10
+    dec bl
+    jnz .alias
+.done:
+    pop cx
     ret
 
 ; -----------------------------------------------------------------------------

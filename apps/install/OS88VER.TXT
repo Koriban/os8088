@@ -1,5 +1,5 @@
-20261123
-* Borat Teaches Typing, a typing tutor
-* Wide Control Panel on VGA and VESA
-* Display page lists every VESA mode
-* Drivers page with categories, details
+20261204
+* USB and CD Setup add full library
+* Offline install, no disk swapping
+* Setup now boots straight to graphics
+* Better CGA desktop, shapes and photos

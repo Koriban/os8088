@@ -4,9 +4,9 @@ from tools/pixelsim.py's decode and plans - and the check of the guest's
 copies against it (tests/ethernet.py --gif-check).
 
 The copy covers the whole box, COLS x 8 by ROWS x 8: white, the border black,
-the picture at (border, border) scaled to the nearest pixel, each pixel c2
-when BAYER8[y & 7][x & 7] < t else c1 (lit when < t1 in 1bpp), x and y from
-the box's corner. Colour is four planes, row-interleaved; 1bpp one.
+the picture at (border, border) scaled to the nearest pixel. Colour uses
+ordered mixing in four row-interleaved planes. Still monochrome uses
+Atkinson diffusion on luminance. Animated monochrome uses ordered mixing.
 """
 import os
 import sys
@@ -26,7 +26,7 @@ def muldiv(a, b, c):
     return max(1, a * b // c)
 
 
-def size(W, H, dw, dh, b):
+def size(W, H, dw, dh, b, cga=False):
     """bri_size: the picture's size in its box, and the box."""
     if dw and dh:
         tw, th = dw, dh
@@ -36,6 +36,8 @@ def size(W, H, dw, dh, b):
         tw, th = muldiv(dh, W, H), dh
     else:
         tw, th = W, H
+    if cga:
+        tw *= 2
     maxw = TWMAX - 2 * b
     if tw > maxw:
         th, tw = muldiv(th, maxw, tw), maxw
@@ -60,7 +62,7 @@ def frame_width(data):
     return 0
 
 
-def expected(data, dw, dh, b, mono):
+def expected(data, dw, dh, b, mono, cga=False):
     """(cols, rows, bytes) of the ready copy, or None: the image is none."""
     if data is None:
         return None
@@ -77,7 +79,7 @@ def expected(data, dw, dh, b, mono):
     if frame_width(data) > ROWMAX:
         return None
     W, H = p.w, p.h
-    tw, th, cols, rows = size(W, H, dw, dh, b)
+    tw, th, cols, rows = size(W, H, dw, dh, b, cga)
     stride = cols if mono else 4 * cols
     if stride * rows * 8 > RMAX:
         return None
@@ -99,8 +101,15 @@ def expected(data, dw, dh, b, mono):
         for x in range(tw + 2 * b):
             if x < b or y < b or x >= b + tw or y >= b + th:
                 put(x, y, 0)
+    diffusion = pixelsim.Atkinson(tw) if mono and not pixelsim.gif_animated(data) else None
+    light = [pixelsim.gam1(pixelsim.luma(c)) for c in pal]
     for ty in range(th):
         src = master[ty * H // th]
+        if diffusion:
+            bits = diffusion.row(light[src[tx * W // tw]] for tx in range(tw))
+            for tx, bit in enumerate(bits):
+                put(b + tx, b + ty, bit)
+            continue
         brow = pixelsim.BAYER8[(b + ty) & 7]
         for tx in range(tw):
             i = src[tx * W // tw]
@@ -134,7 +143,7 @@ PXFMTS = ("PNG", "JPEG", "BMP", "PCX", "TGA", "PNM", "PIX", "TIFF", "ICO",
           "LBM", "MAC", "XBM")
 
 
-def expected_px(data, dw, dh, b, mono, ext=""):
+def expected_px(data, dw, dh, b, mono, ext="", cga=False):
     """(cols, rows, bytes) of a decoder part's ready copy (SPEC.md 71.30,
     71.31), or None: the image keeps its alt box. Built from pixelsim's rows -
     the whole picture, upright, at the scale - with the Browser's ground (255)
@@ -151,14 +160,14 @@ def expected_px(data, dw, dh, b, mono, ext=""):
         if fmt == "JPEG":
             p0 = pixelsim.jpeg_header(data, len(data))
             p0.fmt = "JPEG"
-            tw, th, cols, rows = size(p0.w, p0.h, dw, dh, b)
+            tw, th, cols, rows = size(p0.w, p0.h, dw, dh, b, cga)
             s = px_scale(p0, tw, th)
             p = pixelsim.decode(data, "JPG", s)
         else:
             p = pixelsim.decode(data, ext)
             if fmt == "ICO" and p.fmt == "PNG":
                 return None         # a PNG inside an ICO: refused (71.31)
-            tw, th, cols, rows = size(p.w, p.h, dw, dh, b)
+            tw, th, cols, rows = size(p.w, p.h, dw, dh, b, cga)
     except pixelsim.Refused:
         return None
     finally:
@@ -179,7 +188,8 @@ def expected_px(data, dw, dh, b, mono, ext=""):
         pal = [(LV6[i // 36], LV6[i // 6 % 6], LV6[i % 6])
                for i in range(216)] + [(0, 0, 0)] * 40
     pl = pixelsim.plans(pal)
-    t1 = pixelsim.thresh1(pal)
+    light = [pixelsim.gam1(pixelsim.luma(c)) for c in pal]
+    diffusion = pixelsim.Atkinson(tw) if mono else None
     buf = bytearray([0xFF]) * (stride * rows * 8)
 
     def put(x, y, c):
@@ -197,6 +207,15 @@ def expected_px(data, dw, dh, b, mono, ext=""):
     for ty in range(th):
         src = master[ty * MH // th]
         y = b + ty
+        if diffusion:
+            samples = [tx * MW // tw for tx in range(tw)]
+            if nch == 3:
+                levels = (pixelsim.gam1(pixelsim.luma(src[3*x:3*x+3])) for x in samples)
+            else:
+                levels = (light[src[x]] for x in samples)
+            for tx, bit in enumerate(diffusion.row(levels)):
+                put(b + tx, y, bit)
+            continue
         brow = pixelsim.BAYER8[y & 7]
         for tx in range(tw):
             sx = tx * MW // tw
@@ -211,11 +230,8 @@ def expected_px(data, dw, dh, b, mono, ext=""):
                     i = 6 * i + q
             else:
                 i = src[sx]
-            if mono:
-                c = 1 if thr < t1[i] else 0
-            else:
-                c1, c2, t = pl[i]
-                c = c2 if thr < t else c1
+            c1, c2, t = pl[i]
+            c = c2 if thr < t else c1
             put(x, y, c)
     return cols, rows, bytes(buf)
 
@@ -228,7 +244,7 @@ def parse_attrs(attrs):
     return out
 
 
-def check(m, pseg, offset_of, mono, gifs, say):
+def check(m, pseg, offset_of, mono, gifs, say, cga=False):
     """The guest's table and ready copies against `gifs`: a list of (name,
     data, attrs, shows) in INDEX order. offset_of(name) is a primary bss
     symbol's offset. Answers the list of failures."""
@@ -242,7 +258,7 @@ def check(m, pseg, offset_of, mono, gifs, say):
         para = int.from_bytes(e[12:14], "little")
         a = parse_attrs(attrs)
         want = expected(data, a.get("width", 0), a.get("height", 0),
-                        a.get("border", 0), mono)
+                        a.get("border", 0), mono, cga)
         if (want is not None) != shows:
             fails.append("%s: the reference %s it but the fixture says %s"
                          % (name, "shows" if want else "refuses",
