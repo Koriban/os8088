@@ -286,14 +286,7 @@ title = "Ethernet driver"
 kind = "driver"
 summary = "Connects the machine to a network and the internet, for the Browser, Telnet, the FTP server, The Wire and WireChat."
 short = "Network and internet access"
-needs = "An NE1000 or NE2000 network card"
-
-["PCIETHER.DRV"]
-title = "PCI Ethernet driver"
-kind = "driver"
-summary = "Connects a PCI machine to a network and the internet through a Realtek RTL8139 card, for the same programs the Ethernet driver serves."
-short = "Network and internet on a PCI card"
-needs = "A 386 or better with a Realtek RTL8139 PCI network card"
+needs = "An NE1000, NE2000, 3Com 3c503 or 3c509, or a PCI RTL8139 network card"
 
 ["NET.DRV"]
 title = "Parallel link"
@@ -346,7 +339,10 @@ short = "A fast drive made of memory"
 ["SAVER.DRV"]
 title = "Screen saver"
 kind = "driver"
-summary = "The animated screen saver: a bouncing cube, a starfield, geometric shapes or sea life, set in the Control Panel."
+summary = "The animated screen saver: a bouncing cube, a starfield, geometric shapes, sea life or flying coffee machines, set in the Control Panel."
+
+["COFFEE.VGA"]
+summary = "Full-colour 16-colour VGA sprite sheet loaded on demand by the Flying Coffee screen saver mode."
 short = "Animated screen saver"
 
 ["USBMOUSE.DRV"]
@@ -1883,6 +1879,12 @@ kind = "program"
 summary = "A property-trading board game about collecting vintage computers, for 2 to 4 players on one PC or on two PCs joined by a null-modem cable. Buy, auction, trade and upgrade computers from the Commodore PET to the 486DX2, and outlast the others."
 short = "Vintage-computer trading game"
 
+["PRINTWRK.O88"]
+title = "PrintWorks XT"
+kind = "program"
+summary = "Desktop publishing for greeting cards, banners, signs, calendars, labels, letterhead, envelopes, certificates and flyers, with 8 fonts, 64 clipart pieces, 16 borders, print preview, PBM export and Epson ESC/P printing."
+short = "Cards, banners, calendars and flyers"
+
 # --- carried back from the website's guide, where these were first written --
 
 ["2B99.BAS"]
@@ -2010,6 +2012,12 @@ title = "Byteopoly"
 kind = "folder"
 summary = "Byteopoly, the board game about trading vintage computers."
 short = "Byteopoly"
+
+["PRINTWRK/"]
+title = "PrintWorks XT"
+kind = "folder"
+summary = "PrintWorks XT desktop publishing."
+short = "PrintWorks XT"
 
 ["CARDS.MF"]
 title = "Cards manifest"

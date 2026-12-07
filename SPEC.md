@@ -107870,6 +107870,8 @@ verb:
 | `SEG_HND` 12 | SI = a selector based in a claim or a pool block, AX = a paragraph offset into it, CX = bytes (0 = 64KB), DX = a HANDLE descriptor to re-aim, or 0 for a new one; SI = 0 frees DX | DX = a handle descriptor based there, its reach CX clipped at that block's end (§124.31.3) |
 | `SEG_TYPE` 13 | DX = a WINDOW of the caller's (made by `SEG_WIN`, `SEG_WINL` or `SEG_AT`) or a HANDLE descriptor (`SEG_HND`) based in a block of the caller's own, CX = 0 data / 1 code / 2 code NOT PRESENT; **CX = 3: DX:SI = the caller's `#NP` handler** (0 in DX takes it back) | the descriptor's type set in place, F2h (data, DPL 3) / 9Eh (code, conforming, DPL 0) / 1Ah since KERN-MEGA-PLAN 14.144 (92h / 9Ah / 1Ah before it); base, limit and selector kept (§124.31.6). CF = 1, AX = 4 for anything that is not the caller's own window or handle descriptor (a SUB, a pair, a tile, another's window or handle descriptor, a DX that is no allocator LDT entry). CX = 3 needs only a caller that is somebody (CF = 1, AX = 4 otherwise) |
 | `SEG_LOW` 14 | DX = the caller's OWN DS (its region), AX = a relocation proc of its (`OSAPI_MEM_MOVABLE`'s AX) or 0 | the region, when kern_mega put it above 1MB (`OS88_HIGH`), MOVED into a conventional claim at the arena's top owned by its slot - as a region loaded low is - with every selector KEPT: the bytes copied and every LDT descriptor based inside the old block rebased by the drop, as a pool move rebases them (a window excepted), in one step with interrupts off and `[sch_lock]` held; the claim's mem_sel row made the region's pair, MC_RLOC = AX (movable with a proc, pinned with 0), and the pool block freed (KERN-MEGA-PLAN 14.178). DS and CS read the new base as the cell returns; a caller reloads ES itself. Conventional already: CF = 0 and nothing done. CF = 1, AX = 1 no conventional room, AX = 3 DX is not the caller's own region - nothing moved either way. For a real-mode bracket's package (SPEC.md 53.2.3), asked BEFORE it sizes its extended memory |
+| `SEG_FLAT32` 15 | DX = the first selector of a contiguous, non-bridged `OSAPI_MEM_HUGE` pool block above 1MB owned by the caller, AX = size in KB (0 = whole block; multiple of 4KB, <= block's KB) | **386+ on kern_mega only** (§141.2): allocates an LDT code/data pair (`code32` = DX, `data32` = DX + 8) with `G=1, D/B=1, P=1, DPL=0` over the block's linear base and `(KB / 4) - 1` page limit; out CF = 0, DX = `code32`, AX = granted KB. Tied to the pool block: `mx_desc` rebases both selectors on compaction and `mx_dfree` frees both when the block is freed or the instance exits. CF = 1: AX = 1 not protected mode, 2 CPU below 386, 3 DX not a contiguous pool block of the caller's (or bridged / bad size), 4 no free LDT pair |
+| `SEG_CALL32` 16 | SI = offset in caller's DS of a `MEGA32_CTX` (30-byte) call record (`cs32`, `host_cb`, `entry_eip`, `stack_esp`, `arg0`, `ret_val`, `fault_vec`, `fault_eip`, `idt32_off`) | **386+ on kern_mega only** (§141.2): calls `cs32:entry_eip` in 32-bit flat protected mode with `DS = ES = FS = GS = SS = cs32 + 8`, `ESP = stack_esp`, `EAX = arg0` (also pushed at `[esp+4]` for cdecl), and a 32-bit IDT + stub table built at `ds32:idt32_off` (4KB scratch). While 32-bit code executes, `[sch_lock]` is held and every hardware IRQ (`20h-27h`, `70h-77h`) is caught by a 32-bit interrupt gate (`0x8E`), saves full 32-bit registers and `SS:ESP`, switches to `mega_idtr` and the caller's 16-bit stack, invokes kern_mega's existing 16-bit ISR unmodified, and returns via `iretd`. CPU exceptions `00h-0Fh` restore the 16-bit kernel state cleanly and return CF = 1 with `fault_vec = 0x100 | vec` and `fault_eip`. A 32-bit call to `idt32_off + 0x900` (`os88_hostcall(fn, a1, a2, a3)`) synchronously switches back to 16-bit mode (`mega_idtr`, `[sch_lock]` decremented, `IF = 1`), far-calls the caller's `host_cb` (with `DS = caller DS`, `ES = KERNEL_SEG`, `SI` = 16-byte arg/ret buffer in `MEGA_SEL_MXT` copied to/from caller's stack/regs), and on return recomputes `idtr32` from `mega_selbase(cs32) + idt32_off` (compaction-safe) before resuming 32-bit execution. Zero conventional bytes: all code lives in `.mega` and state in `MEGA_SEL_MXT` |
 
 **Every real-mode kernel answers what the caller's own arithmetic was** -
 `DX x 16`, `DX`, `DX`, `DX + AX` (`SEG_SUB` and `SEG_SUBC` alike), `DX` for
@@ -109113,17 +109115,12 @@ since `DRVR_CLASS` is the row's own expectation and `drv_check` holds the
 header to it - it compares `[drv_owner]` for the row's class against the row
 itself: a slot held by a *different* row is refused, no image is claimed
 or read, and the row says so beside its own name on the Drivers page - in
-the words below, since `DRVE_TWICE`'s `Attached twice (bug)` is only the
-`%else` of an `%ifdef DRV_PCIETH` every build with a driver layer takes. (It sat immediately before the attach until kernel size pass
-11; ahead of the read it costs no disk work, and from there the five
-refusals after it reach their answers with two-byte jumps.)
-**The big builds word it differently** (§125.5): the same refusal, at the
-same place, banks `DRVE_CLASS` = 9 (kern_big's, kern_emu's and kern_mega's;
-`DRVE_NERR` is 10 there) and the row reads `Class already in use`, because
-`ETHER.DRV` and `PCIETHER.DRV` are alternatives the user chose between and
-"bug" is the wrong word for it. `drivers/os88drv.inc` does not carry the code:
-no driver returns it. kern_small has no driver layer at all (§51.0), so every
-build that assembles this refusal banks `DRVE_CLASS`.
+`DRVE_TWICE`'s words, `Attached twice (bug)`. (It sat immediately before the
+attach until kernel size pass 11; ahead of the read it costs no disk work, and
+from there the five refusals after it reach their answers with two-byte
+jumps.) The big builds once banked a code of their own here, `DRVE_CLASS`, for
+the PCI Ethernet row; it was retired with that row (§72.25) and `DRVE_NERR`
+is 9 on every build.
 Without that test `drv_publish` overwrites the slot unconditionally — the
 first driver's volumes stay mounted and browsable while every verb on them
 dispatches into the SECOND driver, which is this section's own bug one level
@@ -109176,7 +109173,7 @@ then `cmp al, DRVV_ATTACH` / `jne .refuse`, so an unrecognised verb answers
 way.** `CF = 0` means *I did it*, and the kernel acts on it: `DRVV_TIER`'s
 re-publishes SI as the service table, and `DRVV_HWINFO`'s is written into
 `OSAPI_DRV_SUSPEND`'s record as the hardware's three words and counted.
-`ETHER.DRV`/`PCIETHER.DRV` (one `ethdrv.inc`), `NET.DRV`, `RAMDISK.DRV` and
+`ETHER.DRV`, `NET.DRV`, `RAMDISK.DRV` and
 `USBMOUSE.DRV` ended their dispatch in a bare `clc` (*"a verb we do not
 implement is not an error"*), so DOS's suspend through them got a `DRVC_NET`
 record of whatever AX/BX/CX held; `CDROM.DRV`, `EMS.DRV` and `HTTPFS.DRV`
@@ -109379,7 +109376,7 @@ memory of its own, so its `nic_sleep` is `nic_stop`.
 
 | driver | SLEEP | WAKE |
 |---|---|---|
-| `ETHER.DRV`, `PCIETHER.DRV` (one `ethdrv.inc`) | the card's mutex HELD, every socket RST (`eth_dropall`), the card stopped (`nic_stop`: the RTL8139's bus master off, its ring claim freed) | the card found again at `[eth_base]` (NE2000) or on the PCI bus with its ring claimed afresh (RTL8139, whose BAR may move across a POST), `nic_init`, the MAC compared (another card is CF=1), the ARP cache forgotten, the mutex freed - and **the lease kept**: one non-blocking RFC 2131 INIT-REBOOT `DHCPREQUEST` for the address it holds (§72.5.3). An ACK keeps it, a NAK starts the ordinary DISCOVER, and silence keeps it |
+| `ETHER.DRV` | the card's mutex HELD, every socket RST (`eth_dropall`), the card stopped (`nic_stop`: the RTL8139's bus master off, its ring claim freed) | the card found again at `[eth_base]` (NE2000) or on the PCI bus with its ring claimed afresh (RTL8139, whose BAR may move across a POST), `nic_init`, the MAC compared (another card is CF=1), the ARP cache forgotten, the mutex freed - and **the lease kept**: one non-blocking RFC 2131 INIT-REBOOT `DHCPREQUEST` for the address it holds (§72.5.3). An ACK keeps it, a NAK starts the ordinary DISCOVER, and silence keeps it |
 | `USBMOUSE.DRV`, the PicoMEM path (§9.12.7) | `um_pmdetach`: the card's mouse off, int 33h given back | `um_pmattach`: the card detected, int 33h hooked, the mouse on; a refusal leaves DETACH touching nothing |
 | `USBMOUSE.DRV`, the CH375 path (§9.12.3) | DETACH's stop byte, then the wait `drv_unload` would do: the WORKER EXITS at a transaction boundary (a held button released, `ABORT_NAK`, `RESET_ALL` - device mode, bus released) and brings the byte back down under the IF = 0 that carries it into `drv_task`'s exit, so the picture holds no task in the image and a chip with nothing in flight. Nothing hooks a vector on this path | a FULL re-init whatever came between: `ABORT_NAK`, `CHECK_EXIST` as the identity, and attach's own question - a device the chip calls READY was configured by somebody (a BIOS serving a boot flash drive), so CF = 1 and the reload's attach reads its descriptor and decides. Then `US_IDLE` with a fresh set of enumerations and a NEW worker, which sets host mode and enumerates. A refusal leaves `[um_alive]` 1 and no worker, so DETACH touches nothing |
 | `HTTPFS.DRV` (§122) | nothing: no hardware | its kept connection FORGOTTEN, not aborted - the card's sleep reset every socket and its slot may be somebody else's now. The index, the volume and the folder the user stands in stay: dropping the index would put the driver at the root under a window standing in a folder (`hf_fetch` starts there, and the kernel moves inside a volume without a chdir) |
@@ -109426,7 +109423,6 @@ DRVE_HW     it loaded and found no hardware
 DRVE_BUSY   ...or found it and cannot have it: port or IRQ in use
 DRVE_TWICE  it was asked to attach while already attached
 DRVE_NOVOL  it came up and found nothing to do (a READY answer, §51.3.2)
-DRVE_CLASS  kern_mega only: another row already owns this row's class (§125.5)
 ```
 
 **`DRVE_TWICE` is the only one that blames the software**, and that is why it
@@ -109440,14 +109436,7 @@ and before the first port write, so the live ring, the hooked vector and the
 running DSP are all exactly as they were. **The kernel raises it in one place
 too** — a load into a class whose publication slot another row already holds
 (§51.2.1) — and it is the same sentence: the machine is fine, and the
-software is asking for something a class-keyed slot cannot do. **Except on
-the big builds** (kern_big, kern_emu, kern_mega), which bank `DRVE_CLASS`
-(`Class already in use`) for that one case instead, because there two rows of
-one class — `ETHER.DRV` and `PCIETHER.DRV` — are alternatives the user chose
-between (§125.5). It is a kernel-only code: `drivers/os88drv.inc` does not
-carry it, and a driver that answered 9 anyway would be banked as it on a big
-build and as `DRVE_HW` on kern_small (`DRVE_NERR` is 10 there and 9 on
-kern_small).
+software is asking for something a class-keyed slot cannot do.
 
 Two plumbing details make it *arrive*, and without either the refusal is
 correct and silent. `drv_attach` **keeps an attach refusal's `AL`** — it
@@ -111099,6 +111088,43 @@ must mount through device row 0 (the BIOS's, `HDF_EBIOS`), once, and launch
 
 **The two sections' cost**, with §52.4.1's: see there.
 
+#### 52.1.7 A drive rung 1 takes keeps the DRIVE's cylinder count past 1,024 (2026-12-03)
+
+**A BIOS that predates large-disk translation reports a big drive in ten bits
+of cylinder.** A field 386 with a 1.6GB drive typed in as 3,148/16/63 (its
+setup shows the size as `***`) answers AH=08h with 75 cylinders - 3,148 less
+its reserved one, modulo 1,024 - at 16 heads and 63 sectors. `hd_at_dup`
+pairs that row with the IDE unit (the heads and sectors are equal, 75 is no
+larger than IDENTIFY's 3,148), `hd_twins` proves it the same disk, and rung 1
+then carried the BIOS's geometry (§52.1.1): one IDE row, no BIOS row, 36MB.
+
+- **`hd_at_dup` banks IDENTIFY's word 1 per BIOS row it pairs**, in
+  `hd_idcyl` (`HD_MAXDEV` words in `hd_mbr`'s run, next to `hd_idbuf`):
+  `hd_twins` runs at `DRVV_READY`, long after `hd_idbuf` holds another unit.
+- **`hd_twins`, on a proved pairing, takes that count when it is past 1,024**,
+  and sets `HDF_XCYL` (§52.1.5) on the row. Both are sound for the same reason
+  `HDF_XCYL` exists: the pairing is the only BIOS row that could be this disk,
+  and its heads and sectors are the drive's own, so the sector numbering is
+  unchanged - only how far it runs. At or under 1,024 the BIOS's count stands,
+  so a BIOS's reserved diagnostic cylinder stays reserved, and a failed proof
+  leaves the BIOS row exactly as it was.
+- **It does not change the installer's reach** (`Past BIOS Reach`, §52.1.5): a
+  BIOS that reports 75 cylinders may still read 1,023 of them, and that test
+  was never the row's own count.
+
+`hdextlba` is the gate: its drive is IDENTIFY's 2,080/16/63 with SeaBIOS
+reporting 1,024/16/63, and row 0 must now carry 2,080 cylinders and
+`HDF_XCYL`; its disk runs past IDENTIFY's 2,080 cylinders so the partition
+there is still reachable only in LBA mode.
+
+**`DSV_GEOM` answers only for a volume int 13h can reach whole.** Such a row
+keeps its BIOS drive number, so its volumes can end past cylinder 1,023, and
+the hibernate and `kern_dos` resume stubs have ten bits of cylinder and no
+check of their own: they would read another cylinder and take it for the
+file. `hd_geom` answers CF = 1 when `HDV_BASE + HDV_LEN` exceeds
+1,024 x heads x sectors/track, which treats the volume as one the ROM cannot
+read for the caller. A volume ending at or under that line is unaffected.
+
 ### 52.2 The disk tool — one window, one button
 
 Partitioning and formatting are **one operation to the user and one window in
@@ -111896,8 +111922,9 @@ Four things about it are load-bearing:
   over it. The field record that travelled between the 5150s was `mounted` and
   not `TYPED`, so it still loses. What is left, and stated rather than closed:
   a **typed** record travelling on an install floppy is still applied on the
-  next machine, and greying the fields on a probed drive (§47 rule 2) is the
-  decision that would close it.
+  next machine. Since §52.13.5.2 the page shows it (`Set by hand`) and one
+  click takes it back (Detect); greying the fields on a probed drive (§47
+  rule 2) is the decision that would close it outright.
 - **A record exists only for a drive worth remembering** — one whose geometry
   the user typed in, or one that was mounted. There is nothing to save about a
   drive the probe describes correctly and nobody mounted. The blob is
@@ -114572,14 +114599,85 @@ which write both sides.
 forwards `HDT_KEY` and does not load the image — a key reaches this page only
 after a paint, and a paint is what loads it. Up and Down move the drive
 highlight and Left and Right the C/H/S field, the two selections a click
-makes. Nothing a key does writes: the geometry is still changed with `-` and
-`+`. `HDT_KEY` carries no pane origin, so the page draws at the one its last
+makes. Nothing a key did write, until §52.13.5.1 made the fields typeable.
+`HDT_KEY` carries no pane origin, so the page draws at the one its last
 paint banked, `rp_key`'s arrangement (the panel does not move its pane under
 a key). A tool image older than the resident refuses the verb and the key is
 dropped, which is what it was before. +136 bytes of `HDDTOOL.DRV`, absorbed
 by `hdsec.inc`'s `align 512`, so `HDTOOL_KB` is unchanged; the thunk is in
 §52.1's +56. `kern_small` has no panel key handler (§62.9.15), so there the
 page is mouse-only as before.
+
+#### 52.13.5.1 The C/H/S fields take typed digits (2026-12-03)
+
+**A cylinder count of 3,148 is three thousand clicks of `+`**, which is what
+§52.13.5's "nothing a key does writes" asked of a user whose BIOS reported a
+geometry wrongly. `hd_page_key` now takes, for the selected field: digits
+(the first after any other key or a click REPLACES the value, `[hd_ftyped]`;
+the rest append), Backspace (drops the last digit), and `-` and `+` (or `=`),
+which step it as the buttons do. Every write is the buttons' own,
+`hd_page_store` - the row, `hd_geom_push` to the drive, `HDM_TYPED`, and the
+staged settings blob - so a typed value and a clicked one are the same
+event. A digit that would pass the field's ceiling (`hd_page_ceil`: 1,024
+cylinders, or 65,535 on a row with `HDF_XCYL`; 16 heads on an IDE row and
+255 on a BIOS one; 63 sectors) is refused and the value stays. A field
+emptied by Backspace holds 0 and is an unusable geometry until the next
+digit, which greys the buttons exactly as any unusable geometry does.
+An unusable value goes to the resident as a usable one does - the repaint's
+`hd_sync` reads the resident's row back, so a value held only in the page
+would be undone - but the drive is not told of it (`hd_geom_push`), and the
+settings blob marks a record `TYPED` only when the geometry is usable, so a
+number left half typed never replaces the probe at the next boot. A number
+also starts afresh when the Control Panel paints the page (`HDT_PAINT`).
+Still a `kern_big`/`kern_mega` affair: `kern_small` has no panel key
+handler (§62.9.15).
+
+#### 52.13.5.2 Detect: a hand-set geometry can be taken back (2026-12-03)
+
+**A typed geometry was for ever.** The editor sets `HDD_FLAGS` bit 1, the
+settings blob records it `TYPED`, and §52.6 restores a `TYPED` record over
+the probe at every boot - with nothing on the page that clears it. Typing
+the probe's numbers back in left them typed. And §52.6's open case - a typed
+record on a system disk carried to another machine, where `BIOS/80h/0`
+matches the other machine's drive - had no remedy on the page either.
+
+**The page's own row for it**, between the editor and the button row:
+
+```
+y  4  Hard Drive
+  17  the device rows (four of 11)
+  63  C [cyl  ]  H [hd ]  S [spt]          [-] [+]
+  78  Set by hand                         [ Detect ]
+  98  [ Format ] [ Install ]              [ Mount  ]
+ 119  the caption
+```
+
+- **The line at the left says where the geometry came from** - `Set by hand`
+  (bit 1), `As detected` (bit 0 alone) or `Not detected` - which is the fact
+  Detect's greying stands on, lettered beside it (§47 rules 4 and 5).
+- **Detect** (`HDP_CDETECT`, Mount's column and width) is live exactly when
+  bit 1 is set. It puts back what the PROBE said, clears bit 1, tells the
+  drive (`hd_geom_push`), captions `Geometry as detected` (`HDM_DETECTED`) and
+  stages the blob - which then holds no geometry for that drive, so the next
+  boot uses the probe's too.
+- **What the probe said is banked by the resident**: `hd_pgeom`, four bytes a
+  device (cylinders, heads, sectors; all 0 when the probe could not say),
+  written at the end of `hd_twins` - after a taken twin's cylinders
+  (§52.1.7), before `hd_cfg_apply` lays a saved geometry over the row. The
+  snapshot code is attach-only and sits in the `align 512` pad; the table and
+  `HSV_DETECT` (verb 14, which hands it to the page) are resident: **+68
+  bytes** of resident span, 3,212 → 3,280 of the 3,584 the 4KB image allows.
+  `HD_ABI_VER` 8 → 9 (8 is §117.11.4's split `HDT_INIT`).
+- **The fields were re-measured with it**: the cylinder field is 46px for five
+  digits (a row with `HDF_XCYL` takes up to 65,535), heads and sectors 30, and
+  `-`/`+` end on Mount's right edge, 218. The button row moved 82 → 98 and the
+  caption 104 → 119; the pane is 132.
+
+`HDDTOOL.DRV` +291 bytes of span for this (and +140 for §52.13.5.1), which
+crossed one `align 512` step of `hdsec.inc`: image 16,350 → 16,862. It is the
+page's image, loaded with the page and dropped with it. `hddcp` types 512 over
+the probe's count, presses Detect, and reads the probe's count and bit 1
+clear out of the driver; `drvup` and `instdeep` follow the moved rows.
 
 #### 52.13.6 The code that runs once IS the partition buffer
 
@@ -136951,6 +137049,55 @@ box-drawing and shade rows, 0xB0..0xDF, are 221 of those bytes and are drawn
 by arithmetic in `tools/cp437font.py` already, so building them at launch is
 the one large disk win left, and it belongs to a shared-include lane.
 
+### 70.14 Serial connections (`apps/telnet/teser.inc`)
+
+Telnet also connects directly over a standard PC serial port (`COM1` at `3F8h`
+or `COM2` at `2F8h`) through the desktop serial lease (`OSAPI_SERIAL`, §115),
+with no network driver loaded. Both kernels carry `SERIAL.DRV`, so a machine
+without `ETHER.DRV` or `NET.DRV` can still talk to a modem, a serial console,
+a null-modem peer or a dial-up BBS, with the full 80×25 ANSI-BBS renderer
+(§70.8–§70.9), text-mode full screen (`^]` / `Alt+Enter`, §70.6) and Zmodem
+receive (§70.11).
+
+**Address syntax and menu.** Entering `COM1` or `COM2` (case-insensitive) in
+the host box, optionally followed by `:BAUD`, opens that port instead of
+calling `NETV_OPEN`. A string whose fifth byte is neither NUL nor `:` (such as
+`com1.example.com`) is a normal TCP hostname. The **Serial** menu carries four
+items: **Connect COM1** and **Connect COM2** (greyed while a session is open
+or connecting; clicking populates the host box with `COMn:<baud>` and
+connects), **Baud: `<rate>`** (cycles the default baud rate), and **Local
+Echo** / **Local Echo (on)** (off by default). The supported rates are the
+nine standard rates whose 8250 divisor `115200 / baud` fits `OSAPI_SERIAL`'s
+8-bit `BH`: `600`, `1200`, `2400`, `4800`, `9600` (default, divisor 12),
+`19200`, `38400`, `57600` and `115200`, always 8N1. Any other `:BAUD` suffix
+fails immediately with `Unsupported baud`.
+
+**Lease lifetime and task split.** `OSAPI_SERIAL` Open (`AL=0`, loading
+`SERIAL.DRV` via `mod_need`) and Close (`AL=1`, dropping `SERIAL.DRV`) run on
+the UI task outside the gfx lock via `W_ONWAKE` (`te_wake`), keeping floppy
+reads off the lock and guaranteeing the worker never races a teardown.
+`te_toggle` sets `[te_ser] = 1` and `[te_ser_req] = SR_OPEN` and posts
+`OSAPI_WM_WAKE`. `ts_wake` pins the package region (`OSAPI_MEM_MOVABLE`,
+`DX = DS`, `AX = 0`), requests the user-named port with `BL | 0x80` (§115.1.1,
+falling back to bare `BL` if an older `SERIAL.DRV` answers `AX = 4`), and
+transitions `[te_state]` to `TS_UP` (status `COMn <baud> 8N1`) or `TS_ERR`
+(mapping `AX = 1..9` to a specific reason and restoring region movement).
+While `[te_state] == TS_UP`, the worker pumps TX and RX using the block verbs
+`AL=4` / `AL=5` (§115.1.2, falling back per byte to `AL=3` / `AL=2` on an
+older module answering `AX=5`), yielding instead of sleeping 1 tick while serial
+RX is active so high-baud bursts do not overflow the 256-byte ring. Closing sets `[te_want] = 1`; the worker
+transitions to `TS_DOWN`, sets `[te_ser_req] = SR_CLOSE` and wakes the UI
+task, which releases the lease and re-declares the region movable. Window
+destruction and reboot rely on §115.2's kernel-side `ser_release_inst`.
+
+**Raw 8-bit wire semantics.** On a serial session (`[te_ser] != 0`), RFC 854
+Telnet option processing is bypassed completely: incoming `0xFF` bytes pass
+verbatim to the ANSI-BBS parser or Zmodem receiver, outgoing `0xFF` is not
+doubled, and Enter sends a bare `CR` (`0x0D`). When **Local Echo** is on,
+keystrokes queued by `te_tx` are also copied into a 32-byte echo ring that
+the worker drains into `te_pbyte` (expanding `CR` to `CR LF`), keeping the
+worker as the sole writer of `con_scr`. `tests/telser.py` is the gate.
+
 ## 71. The browser fetches (`apps/browser/brnet.inc`)
 
 docs/plans/completed/NET-STACK-PLAN.md stage D. The rendering half of the browser needed **no
@@ -141711,6 +141858,166 @@ DNS). What these verbs add is a **package's port** and a queue for it.
   datagram, as it has no raw frame (72.22.3).
 
 WireArena is the first user (docs/plans/completed/WIREARENA-NET-PLAN.md 3).
+
+### 72.25 One `ETHER.DRV`, every card a backend in a SLOT (`drivers/ether/nicslot.inc`)
+
+*Pinned 2026-12-03, the owner's ask: support the 3Com EtherLink II and III
+without a third and fourth copy of the stack on the disk, and slim down what
+is there.*
+
+**The duplication it removes.** The TCP/IP stack (§72.3-72.24) is ~16KB of
+image and ~10KB of LZ4-packed file. `ETHER.DRV` carried it in front of the
+8390 and `PCIETHER.DRV` (§125) carried it again in front of the RTL8139 — two
+files of 11,098 and 10,867 bytes whose card code was ~1.1KB and ~0.9KB of
+image. A card family is now a **backend** of the one driver, and
+`PCIETHER.DRV` is gone as a file. `NET.DRV` (§62) shares nothing here at run
+time and is untouched: its stack is the DOS end's (`OS88NET.COM`), which
+already shares `inet.inc`, `tcp.inc`, `ethsock.inc` and `ethstate.inc` with
+this driver as SOURCE (§62.11.1), and its own 3.5KB is the cable.
+
+**The slot.** `NIC_SLOTSZ` bytes at `NIC_SLOT` = 32, straight after the
+driver header. A backend begins with a jump table at fixed offsets —
+`NICJ_FIND`, `_WAKE`, `_INIT`, `_RX`, `_TX`, `_STOP`, `_HALT`, `_UI`, three
+bytes each, then `NICJ_LEN`, its length — and the stack's `nic_*` names are
+the absolute addresses `NIC_SLOT + NICJ_*`. The hot path pays one `jmp` a
+frame, which the RTL8139 already paid through `pce_vt`. Every backend is
+assembled AT `NIC_SLOT` (a NASM section with `vstart=NIC_SLOT`), so the one
+copied into the slot runs where it was assembled to run: no relocation and
+nothing position-independent. Each closes with `NIC_TAIL`, which fails the
+build when it outgrows the slot.
+
+**The store.** The backends not in the slot are carried in the FILE where
+`eth_rxh`, `eth_rxb` and `eth_txb` are in MEMORY — `NIC_STORESZ` = 3,040
+bytes at the end of the image (`NIC_STORE_OPEN`, and `ethstate.inc` leaves the
+three out under `NIC_STORE`). Nothing reads a frame before a card is up, so
+`eth_find` tries the slot's backend, copies the next stored one over it
+(`NICJ_LEN` bytes, so the copy never reads past the image), tries again, and
+**zeroes the store** once a card answers. The backends nobody chose cost no
+resident byte - in the heap, in the HMA or above 1MB alike. A stored backend
+is recognised by its first byte (`E9h`, its first `jmp near`); a second
+`DRVV_ATTACH` into the same image finds a zeroed store and tries the slot
+alone. The resident cost of the design is the slot (the largest backend) and
+nothing else.
+
+**The order is a safety order**, least invasive first: PCI in the slot (BIOS
+calls, and only on a 386 - `pci_probe`'s head); the EtherLink III (its ID
+port, §72.27); the 8390 family last, whose sweep WRITES to what answers - and
+whose probe reads the PROM into `eth_rxb`, which is the store, so nothing may
+be stored after it. **A pinned machine** (§51.9.2: the Ports page's pin is an
+ISA base) asks the 8390 family at that one address and nothing else: the PCI
+and EtherLink III finds refuse at once when `os88_pin` answers.
+
+**What the card can absorb** is a word, `[eth_rcap]`, set by `nic_init`:
+`sk_cardcap` (§72.13.3) answers it instead of computing it from `[eth_word]`.
+The 8390 family and the RTL8139 prove at build time that the rungs they offer
+fit: an NE2000 offers all three, an NE1000, a 3c503 and an RTL8139 the middle
+one. A 3c509 sets the word at run time from its receive FIFO (§72.27): the
+middle rung on a re-partitioned 3c509B, the floor otherwise.
+
+**The row.** `ETHER.DRV`'s row (2) is the only network-card row. The big
+builds' PCI Ethernet row (§125.5) is RETIRED: it loaded this same file, so
+it was a second tick box for one choice. Its `SYSTEM.CFG` bit 11 is still
+READ - `CFG_BOOT`'s unpack sets row 2's bit 4, wanted and answered, when a
+file has bit 11 set - and never written, so the next save converts the file.
+`drv_cfgbit` gives every row its bit by table rather than by index, so the
+rows after the retired one keep theirs. `DRVE_CLASS` and its string went
+with the row; `DRVM_CEIL_NET_PCI` stays in the SDK, equal to
+`DRVM_CEIL_NET`. The Drivers page prices row 2 at the largest backend:
+`DRVM_ETH` = the image + the RTL8139's ring (23 half-KB) + the middle rung
+(21), which outweighs the NE2000's top rung (33); both ceilings are 40 KB.
+
+**`ETHPROF`** still builds: its wrappers sit in the stack and call the 8390
+backend's bodies, so a profile is taken when the 8390 is the card found.
+
+**Measured** (this commit, PKGZ=lz4): `ETHER.DRV` is **12,987 bytes** on the
+disk, against `ETHER.DRV` 11,098 + `PCIETHER.DRV` 10,867 = 21,965 before - a
+system disk carries ~9KB less and drives two more cards. In memory the image
+is 17,936 bytes plus 416 of bss (`DRVM_IMG_ETH` 36 half-KB, 35 before): the
+slot is 1,728 bytes where the NE2000's code was ~1,080 in place, the price of
+holding the largest backend. The backends: PCI + RTL8139 866 bytes, the
+EtherLink III 610, the 8390 family with the EtherLink II 1,724.
+
+### 72.26 The 3Com EtherLink II (3c503) — the 8390 with a gate array (`drivers/ether/el2.inc`)
+
+A 3c503 is a DP8390 at its base, the sixteen registers `ne2000.inc` drives,
+and a 3Com gate array at base + 400h. It is a variant inside the 8390
+backend, not a backend of its own: `[eth_el2]` = 1 and two of the core's
+routines hand off.
+
+- **Bases.** The jumper offers 300h, 310h, 330h, 350h, 250h, 280h, 2A0h and
+  2E0h, swept before the NE sweep (`el2_sweep`), as Linux orders them; a pin
+  asks the 3c503 first, then an NE, at its one base.
+- **Probe, reads first.** IDCFR (+408h) is not FFh, BCFR (+403h) has exactly
+  one bit set, PCFR (+404h) at most one. Only then is CNTRL (+406h) written:
+  reset with the thin transceiver on, released, then SAPROM to map the
+  station PROM over the 8390's window; six bytes read; the 8390 mapped back.
+  A prefix other than 3Com's `02 60 8C` or `00 20 AF` restores CNTRL as found
+  and refuses.
+- **Memory map.** The card's 8KB is pages 20h-3Fh, the NE1000's map: TX at
+  20h, the ring 26h-40h, `[eth_word]` = 0, the middle rung.
+- **Moving bytes: the FIFO, always.** The 8390's remote DMA is not wired on
+  this card. `ne_dma_read` and `ne_dma_write` hand off to `el2_read` and
+  `el2_write`: the card address into DAMSB/DALSB (+409h/+40Ah), CNTRL START
+  (and OUTPUT for a write), then the FIFO (+40Eh) a byte at a time, STATUS's
+  DPRDY (+407h bit 7) asked once per eight, bounded. The shared-memory
+  window is never used: it needs a free 8KB below 1MB, which is an
+  EMS/UMB collision on a real machine and a selector on kern_mega.
+- **Gate array init** (`el2_init`, before `ne_init`): its PSTR/PSPR copies of
+  the ring, DQTR 8, GACFR C8h (interrupts off, no shared memory), IDCFR 0 (no
+  IRQ, no DMA channel), the vector pointer at FFFF0h.
+- **BNC or AUI.** CNTRL bit 1 (THIN) selects the on-board transceiver. It
+  starts on BNC; `el2_txchk`, called by `ne_tx_i` once the previous transmit
+  is done, flips it whenever TSR reports carrier sense lost (bit 4), so a
+  card cabled on AUI is on AUI by DHCP's second DISCOVER.
+- **The page** names it `3c503` with its base.
+
+### 72.27 The 3Com EtherLink III (3c509, 3c509B) (`drivers/ether/el3.inc`)
+
+A backend of its own: a 3Com ASIC with transmit and receive FIFOs behind
+sixteen ports paged into windows by a command register at +0Eh. Polled, the
+interrupt mask 0.
+
+- **Find, by the ID port.** Plug and Play back to Wait for Key (02h to 279h
+  and A79h); the first ID port from 110h up that reads FFh; two zeros and
+  the 255-byte LFSR sequence from FFh (`x<<1`, XOR CFh when bit 7 was set);
+  D0h (tags cleared); EEPROM word 7 must be 6D50h; words 0-2 the station
+  address, high byte first; word 8's low five bits the base (200h + 10h * n,
+  1Fh = EISA, refused); `E0h | n` activates it there; window 0's ID must then
+  read 6D50h. An EEPROM read waits 400 reads of port 61h (162 us is the
+  minimum) - **never of the ID port**, every read of which shifts the word
+  being read out by a bit (86Box's model is what showed it).
+  Only ISA activation is supported: the EISA 3c579 and the MCA 3c529 are not.
+- **Wake.** The card still active at `[eth_base]` (a DOS trip), or found
+  again by the ID port at the same base (a power cycle forgot the
+  activation); elsewhere is another card.
+- **Init.** TX and RX reset; window 0 enable; the station address into
+  window 2; the transceiver from window 0's address configuration (15:14):
+  BNC starts the coax transceiver, twisted pair sets link beat and jabber
+  guard in window 4; window 1; RX filter ours + broadcast; interrupt mask 0;
+  status enable FFh; ack all; RX and TX enabled.
+- **Receive.** RX status (+08h): incomplete means nothing yet; an error or a
+  frame over 1,514 bytes, or of no length, is discarded (`eth_ndrop`); otherwise its length in
+  words from the FIFO, then RX Discard and wait for the command to finish.
+  Word I/O: on an 8088 it is two byte cycles at +0 and +1, which is how a
+  286 bus controller splits it for an 8-bit slot too.
+- **Transmit.** Padded to 60; TX free (+0Ch) waited for (bounded) until it
+  holds the length rounded to a dword plus the 4-byte preamble; the preamble
+  (length, then a reserved word); the frame to a whole dword. The TX status
+  stack (+0Bh) only ever holds errors, since completion is not asked for:
+  jabber or underrun resets the transmitter, any error re-enables it, and
+  each entry is popped. When the room never comes the frame is refused and
+  the transmitter is reset and re-enabled, since a stopped transmitter with a
+  full FIFO would otherwise never reach that loop.
+- **What it can absorb**: what the card says. `el3_init` writes window 3's
+  RAM partition (internal configuration bits 17:16) to TX:RX 1:3 before the
+  TX and RX resets, keeping the activation-select bits as read, so a
+  3c509B's 8KB receives into 6KB rather than the EEPROM default's 5KB. After
+  the resets it reads RxFree (window 3, +0Ah) off the empty FIFO and sets
+  `[eth_rcap]` to that less `SK_RINGSLK`: 6,144 - 1,536 = 4,608 offers the
+  MIDDLE rung (~29 KB/s against the floor's ~7, §72.13). A 3c509 with its
+  own 2KB, a card that keeps its partition (5,120 - 1,536 = 3,584), or an
+  RxFree above 8000h gets the floor, `SK_RXCAP0`.
+- **The page** names it `3c509` with the base it activated at.
 
 ## 73. The C toolchain — compiling C into an `.o88` package
 
@@ -151663,7 +151970,7 @@ the overlay as one block - its `Test` writes `SS_P_IDLE`, +4:
 
 | | |
 |---|---|
-| `ss_modes` | bit per mode — cube 1, starfield 2, shapes 4, sea life 8. **Zero is legal and means "just blank it"** |
+| `ss_modes` | bit per mode — cube 1, starfield 2, shapes 4, sea life 8, flying coffee machines 16 (`SS_M_ALL` = 31, `SS_NMODE` = 5). **Zero is legal and means "just blank it"** |
 | `ss_secs` | seconds one mode runs before another is picked |
 | `ss_mins` | minutes of idle before any of it starts. **Zero disables the whole feature**, animation and blanker alike |
 | `ss_post` | the settings window changed something and the UI task owes it work (§79.7) |
@@ -151741,6 +152048,7 @@ Four rules bind every mode, and the first is the feature:
 | **Starfield** | 2 calls a star, 28 stars, **the new one drawn before the old is taken off** | 1 |
 | **Geometric shapes** | 1 `OSAPI_GFX_LSTEPV` a figure: every live edge grows a few pixels in one arrival (§79.5.4) | 1 |
 | **Sea life** | 12: **one `OSAPI_GFX_BLIT1` a swimmer** (§79.5.8), four bubbles at two | 1 |
+| **Flying coffee machines** | 6: **one `OSAPI_GFX_BLITP` (16-colour VGA/EGA) or `OSAPI_GFX_BLIT1` (1bpp) a flyer** — four winged coffee machines and two steaming mugs (§79.5.12) | 1 |
 
 The cube is WIREFRAME's maths unchanged (§78.2) — two byte-sized rotations
 with each term's two products summed at 16 bits before the shift, an
@@ -152748,6 +153056,60 @@ worth one ~756 µs arrival when it is wrong. The `%if` beside it IS a bound: the
 shapes mode's own need is exact, and an edit that sized the buffer for the
 stars alone would silently cost that mode an arrival an edge.
 
+#### 79.5.12 Flying coffee machines (`svcoffee.inc` and `SYSTEM/COFFEE.VGA`)
+
+Mode 5 (`SV_COFFEE = 4`, `SS_M_COFFEE = 16`, `SS_M_ALL = 31`, `SS_NMODE = 5`,
+labelled *Flying Coffee* in the settings window) adds an After Dark *Flying
+Toasters*-style diagonal flight mode: **four winged drip coffee machines**
+gliding from top-right to bottom-left with three sculpted feathered wing-flap
+frames cycled `0 → 1 → 2 → 1` and a ±2 px wing-beat bob alongside **two
+steaming coffee mugs** with two alternating curling steam frames.
+
+- **Screen coverage.** Flyers start staggered across the screen at init and
+  respawn proportionally along both the top edge and the right edge, so every
+  corner of the display receives diagonal traffic (`dx = -2`, `dy = +1` when
+  `sv_h < 300`, `dy = +2` otherwise).
+- **Optional 16-colour VGA/EGA sprite sheet (`SYSTEM/COFFEE.VGA`).** Built
+  deterministically from `drivers/saver/mkcoffeevga.py` and compressed with
+  `tools/os88cz.py` (~0.9 KB `'CZ'` LZ4, 2 sectors), `SYSTEM/COFFEE.VGA` holds
+  three `44×32` shaded chrome coffee makers (brushed silver/grey housing, cyan
+  glass carafe with brewed coffee, glowing red power LED, and feathered angel
+  wings) plus four `20×20` steaming diner mugs (glossy red and cobalt/gold
+  colourways, two steam frames each), stored as four column-major bitplanes
+  (`CFP` v1 header, 3,280 bytes unpacked). At session start (`sv_do_start`),
+  while the kernel still holds the gfx lock from loading `SAVER.DRV` (so the
+  menu-bar progress widget disarms cleanly on the subsequent unlock before the
+  clear), if the display is colour (`sv_monoff == 0`), `SS_M_COFFEE` is ticked,
+  and an `OSAPI_GFX_BLITP` probe (`DI = 8000h`) succeeds, `sv_cf_vload` claims
+  a 5 KB buffer (`OSAPI_MEM_P`, 320 paragraphs, `[sv_cf_vseg]`) and loads
+  `SYSTEM/COFFEE.VGA` via `OSAPI_FILE_READ` (transparent `'CZ'` expansion),
+  restoring the caller's folder afterwards. Each flyer composes all four planes
+  into a byte-aligned union band at `[sv_cf_vseg]:0E00h` (`8 × 36 × 4 = 1,152`
+  bytes) using shared `sv_cf_col` (skipping zero plane bytes), clips the rect
+  to `[0, sv_w) × [0, sv_h)`, and emits ONE `OSAPI_GFX_BLITP` (`rep movsb` per
+  plane per row — ~4× faster than `OSAPI_GFX_BLIT4` on a 4.77 MHz XT VGA).
+  `sv_cf_vfree` releases `[sv_cf_vseg]` in `sv_do_stop`. `SYSTEM/COFFEE.VGA`
+  ships on every 720 KB, 1.2 MB, 1.44 MB, mega, emu, and live system disk, and
+  rides `util360.img` at 360 KB alongside the extra wallpapers so
+  `os8088-360.img` and `setup-360.img` stay identical.
+- **1bpp CGA/Hercules and missing-file fallback.** When `OSAPI_GFX_BLITP`
+  refuses (1bpp CGA, Hercules, or non-planar VESA) or `SYSTEM/COFFEE.VGA` is
+  absent, `[sv_cf_vseg]` remains 0 (no heap claimed) and `svcoffee.inc` draws
+  its built-in column-major 1bpp sprites (`32×20` machines and `16×16` mugs)
+  through the same `sv_cf_col` shifter into a 192-byte union band and ONE
+  `OSAPI_GFX_BLIT1` via shared `sv_bnd_put` (honouring Hercules' right-edge
+  strip `[sv_hlim]`, §79.5.10). `sv_inks` selects white (`CWHITE`), cyan
+  (`CLCYAN`), and yellow (`CYELLOW`) on colour fallback and solid `CWHITE` on
+  1bpp so 1 px steam wisps and carafe contours never break up under a 50%
+  dither.
+- **Zero resident kernel cost and settings window.** `SS_M_ALL` changes from 15
+  to 31 and `SS_NMODE` from 4 to 5 (one existing byte in `blank.inc`);
+  `SV_COFFEE_STATE` (240 bytes) fits inside `sv_union`. `sv_pick` counts
+  eligible modes and never repeats the running mode when another is ticked.
+  `svcfg.inc` fits all five check boxes inside the CGA-safe `320×150` frame
+  (`SC_ROWH = 14`, `SC_NPIT = 18`, `SC_BY = 112`) and uses a compact 3-digit
+  numeric field editor so `SAVER.DRV` stays within 13 sectors on `setup-360.img`.
+
 
 ### 79.6 Waking, the cursor, and the repaint
 
@@ -152826,7 +153188,7 @@ already owed (§79.6), so nothing has to be put back.
 
 The Control Panel's **Theme page** (§76.4) gains a `Screen Saver` button in
 the pane's bottom-right corner, at pane-relative (112,110). Pressing it loads
-`SAVER.DRV` and calls `SSV_CFG`, which opens a window of the overlay's own: four check
+`SAVER.DRV` and calls `SSV_CFG`, which opens a window of the overlay's own: five check
 boxes, a *Change every … seconds* field, a *Start after … minutes (0 = off)*
 field, and **Test**, Ok and Cancel.
 
@@ -197310,18 +197672,12 @@ The literal is what makes the mirror possible: `t_mirror` compares the text
 when a value is not a number, and the SDK cannot see `DRVM_HDD`. So the kernel
 carries `equ 32` and the `%if` is what makes `32` safe.
 
-**One ceiling is per KERNEL: `DRVM_CEIL_NET_PCI`** (§125.5; the owner's
-decision of 2026-11-04, widened from kern_mega to every big build the same
-day, §125.1). kern_big, kern_emu and kern_mega have a second `DRVC_NET` row,
-`PCIETHER.DRV`, and the two are ALTERNATIVES in one publication slot
-(`drv_load_at` refuses whichever attaches second), so their ceiling is the
-**larger** of the two rows and not their sum: 39 KB against `ETHER.DRV`'s 34.
-Every kernel `DOS.O88` runs on has the row, so every `DOS.O88` - the shipped
-one and kern_mega's `-DDOS_MEGA` copy (§96, KERN-MEGA-DOS-PLAN 12.1 item 4)
-alike - quotes `DRVM_CEIL_NET_PCI`; `DRVM_CEIL_NET` is kern_small's, which has
-no PCI row and no `DOS.O88`. `t_drvmem` holds each to the rows its own kernel
-has, and the `%if` pins the big builds' one to whichever of the two rows is
-larger.
+**`DRVM_CEIL_NET_PCI` is `DRVM_CEIL_NET`.** Every kernel has one `DRVC_NET`
+row, `ETHER.DRV`, priced at its largest backend, the RTL8139's (§72.25), and
+both ceilings are 40 KB. The big builds once had a second row,
+`PCIETHER.DRV`, with a ceiling of its own; the SDK keeps the name,
+`DOS.O88` still quotes it, and the `%if` in `kernel/driver.inc` holds the two
+equal.
 
 **On `kern_small` the caption now says `Up to 32K` where the slot used to make
 it say `Up to  0K`**, and that is the fix arriving on one more machine rather
@@ -241762,7 +242118,9 @@ wanted word and answered word at `HDIB_SIZE` and `HDIB_SIZE+2` respectively
 in the caller's block. The following byte is the result (0 no choice,
 1 saved, 2 unsaved). Only bits 0, 4, 7 and 8 are eligible (§51.5).
 An answered bit replaces that driver's startup choice (the matching wanted
-bit determines whether it is enabled), and all other settings are preserved.
+bit determines whether it is enabled), and all other settings are preserved,
+except that answering Ethernet also clears wanted bit 11, the retired PCI
+Ethernet row's, which the kernel would read as Ethernet wanted (§72.25).
 An enabled driver must exist in the installed volume. HDDTOOL applies the
 records in the committed destination's root during the system phase, using
 the same destination index as the copy. It makes no driver setting changes
@@ -255853,11 +256211,30 @@ the ones named in `AddItem`. A desktop already holding 15 shortcuts
   "92" this note gave before was stale: the arm had 533 when it was
   written over.
 
-## 125. PCIETHER.DRV — PCI network cards for the big builds (`drivers/pciether/`)
+## 125. PCI network cards for the big builds: ETHER.DRV's RTL8139 backend (`drivers/pciether/`)
 
 *Design record and story list: docs/plans/PCIETHER-PLAN.md. Status per story
 is in the plan; this section is the contract and says per item whether it is
 pinned or shipped.*
+
+**There is no `PCIETHER.DRV` FILE any more (§72.25).** The PCI BIOS walk, the
+family table and the RTL8139 are `drivers/pciether/nicpci.inc`, the FIRST
+backend of `ETHER.DRV`'s card slot, and the stack this section shared as
+source is shared as one image. What stays as written below is the CONTRACT:
+the card, the claim (§125.4), the row and its bit 11 (§125.5), the gates
+(§125.6). What moved, and overrides the text below wherever they meet:
+
+- **the row is RETIRED** (§72.25): Ethernet (row 2) finds the RTL8139, so
+  §125.5's row, its title and `DRVE_CLASS` are gone. Its `SYSTEM.CFG` bit 11
+  is read as row 2's at boot and never written again;
+- the price: row 2's `DRVM_ETH` = `DRVM_IMG_ETH` (36) + `DRVM_RT_PCIETH`
+  (23) + `DRVM_SK_PCIETH` (21) = 80 half-KB, the file at its LARGEST
+  backend, and both `DRVC_NET` ceilings are 40 KB;
+- the disks: every disk that carries `ETHER.DRV` carries the RTL8139, the
+  360KB one included, at no cluster of its own (§72.25);
+- the gate: `tests/pciether.py` finds ETHER.DRV's one row and reads its
+  map, off a gate disk whose `SYSTEM.CFG` sets bit 11 alone - so the card
+  coming up there is the compatibility read working.
 
 `PCIETHER.DRV` is the PCI half of §72: the SAME TCP/IP stack and socket verbs
 as `ETHER.DRV`, in front of a card found on the PCI bus instead of at an ISA
@@ -262809,7 +263186,7 @@ The resident `cpf_*` thunks are unchanged. `cp_list` (the list's membership
 changed - a driver came up or went) sends `CWV_LIST` instead of drawing.
 
 **Not on the 360KB system disk (the owner's decision, 2026-11-22).**
-`CPWIDE.DRV` is in `$(SYS360OMITDRV)` beside CDROM.DRV and PCIETHER.DRV
+`CPWIDE.DRV` is in `$(SYS360OMITDRV)` beside CDROM.DRV
 (with `CPWIDE.DAT` until that became part of it): with the three wide pages
 the disk needed 708 clusters of 706. A machine booted from the 360KB system
 disk therefore opens the compact face, by this section's own refusal path -
@@ -263203,10 +263580,10 @@ description - a new driver works before anyone writes its entry.
 `drv_tab` row of any kernel without an entry, an entry whose file is no
 row's, a line over its limit, or an icon outside the palette.
 
-**The 13 entries (2026-11-21)** are every file `drv_tab` names on any kernel:
+**The 15 entries** are every file `drv_tab` names on any kernel:
 SOUND.DRV, HDD.DRV, ETHER.DRV, RAMDISK.DRV, NET.DRV, VMMOUSE.DRV (kern_emu),
-USBMOUSE.DRV, EMS.DRV, CDROM.DRV, HTTPFS.DRV, VESA.DRV, PCIETHER.DRV and
-PC1MOUSE.DRV. A file that is not a `drv_tab` row - THMPAL.DRV, HDDTOOL.DRV,
+USBMOUSE.DRV, EMS.DRV, CDROM.DRV, HTTPFS.DRV, VESA.DRV, PC1MOUSE.DRV,
+LIGHTPEN.DRV, JOYSTICK.DRV and ZIP.DRV. A file that is not a `drv_tab` row - THMPAL.DRV, HDDTOOL.DRV,
 the on-demand modules - has no entry and needs none. Each entry says what the
 driver does and what hardware it needs in plain words; the page shows the
 description in its details box. The file's header comment is the recipe for a
@@ -264247,6 +264624,26 @@ calls, the monitor (11 fills + 1 blit), two info runs and two buttons: about
 **140 calls = 140 x 756 us = ~110 ms of fixed cost** plus the blits (flat in
 run density on VGA, 5.4.1.3). A card press is 12 fills, 2 runs, 1 blit and 2
 runs: about **20 calls, 15 ms**. A press that changes nothing draws nothing.
+
+#### 136.7.4.1 An empty gallery says why
+
+A gallery of None alone is a legal page, and without a word it reads as the
+wallpapers having vanished. The page records why in its page block
+(`CPL_ERR`) and the File information group says it, on its first line with the
+second blank, in place of the selection's, **while the selection is None or no
+card** (a file's card keeps its own information). It is information, not an
+alert: no toast, nothing greyed beyond what 136.7.3 already greys. One line a
+case, because `CPWIDE.DRV` is close to `MOD_MAX_KB`.
+
+| `CPLE_*` | when | the line |
+|---|---|---|
+| `MEM` 1 | the heap claim was refused | `Not enough memory to list them. Close an app.` |
+| `DISK` 2 | the boot volume did not mount, a folder's stat or move failed with anything but `FERR_NOENT`, or the walk ended with anything but `FERR_NOENT` (cards already read stay) | `Cannot read the system disk.` |
+| `DIR` 3 | `SYSTEM` or `WALLPAPR` is absent, or is not a folder | `No SYSTEM\WALLPAPR folder on the boot disk.` |
+| `NONE` 4 | the walk finished and no file was taken (none there, or none that reads and passes 136.2) | `No wallpapers found in SYSTEM\WALLPAPR.` |
+
+The reason lasts as long as the claim's visit: leaving the page and coming
+back, or reopening the panel, looks again.
 
 #### 136.7.5 The page's bytes
 
@@ -267559,6 +267956,82 @@ docs/XMASTREE-SPEC.md; its story list is docs/plans/XMASTREE-PLAN.md. It
 reuses the C package runtime (§73), band core (§130.6), game kit and its
 music player (§133), and native fullscreen latch (§11.2). No new resident
 kernel memory or API slot is allocated.
+
+## 141. DOOM — 32-bit protected-mode DOOM for `kern_mega` on 386+ (`apps/doom/`, `DOOM.O88`)
+
+Native port of id Software's DOOM engine (`doomgeneric` / `linuxdoom-1.10`,
+GPLv2) running as 32-bit flat protected-mode i386 code under `kern_mega` on
+386+ machines, playable both inside a standard os8088 desktop window and in
+fullscreen VGA Mode 13h (320×200×256) with runtime switching between the two.
+
+### 141.1 Build model and external source policy
+
+- **Nothing from upstream DOOM or any WAD is vendored in git.** Like
+  `tools/setup-cc.sh` (§73) and `tools/setup-watcom.sh` (§124),
+  `tools/setup-doom.sh` fetches a pinned upstream `doomgeneric` commit into
+  `build/doom-src/` and (when building the test disk) Shareware `DOOM1.WAD`
+  v1.9 into `build/doom-wad/`, verified by SHA-256. `make clean` spares both.
+- **On-demand targets only.** Plain `make` and `make mega` require neither
+  `clang` nor fetched DOOM sources; `make doom` builds `build/megak/apps/doom.o88`
+  and `build/doom32.bin`, and `make doomhdd` assembles a bootable FAT16 test
+  hard-disk image (`build/doomhdd.img`) carrying `DOOM.O88`, `DOOM32.BIN`, and
+  `DOOM1.WAD` for QEMU / Bochs / 86Box.
+- **32-bit i386 compilation and linking.** `clang -target i386-none-elf -m32 -march=i386 -O2 -ffreestanding -fno-builtin -fno-pie -fno-stack-protector` compiles the DOOM engine and `apps/doom/dg_os88.c` into ELF32-i386 object files, and `tools/elf32flat.py` links them with zero external linker dependency into a flat binary (`DOOM32.BIN`) loaded at offset `0x00001000` of the 32-bit flat segment (`0x00000000..0x00000FFF` is reserved for `SEG_CALL32`'s 32-bit IDT and IRQ/hostcall stubs).
+
+### 141.2 Kernel ABI: `SEG_FLAT32` and `SEG_CALL32` (§50.6.11)
+
+`OSAPI_SEG` (`0x022C`) adds two `kern_mega`-only verbs (`BL = 15` and `BL = 16`)
+implemented entirely in `section .mega` with state in `MEGA_SEL_MXT` (above
+1 MB): **0 bytes** in `kern_big`, **0 bytes** in `kern_small`, and **0
+conventional resident bytes** in `kern_mega`.
+
+- Both verbs refuse (`CF = 1`) on every real-mode kernel and on `kern_mega`
+  below `CPU_386` (286 machines).
+- `MEGA32_CTX` (30 bytes, caller's DS:SI):
+  - `+0x00` `dw cs32`: 32-bit code selector from `SEG_FLAT32` (`ds32 = cs32 + 8`)
+  - `+0x02` `dw host_cb`: near offset in caller's 16-bit CS (0 = none) for synchronous 32→16 host callbacks
+  - `+0x04` `dd entry_eip`: 32-bit entry point in `cs32`
+  - `+0x08` `dd stack_esp`: 32-bit initial stack pointer in `ds32` (dword-aligned)
+  - `+0x0C` `dd arg0`: 32-bit argument in `EAX` and `[esp+4]`
+  - `+0x10` `dd ret_val`: out — 32-bit `EAX` returned by `entry_eip`
+  - `+0x14` `dw fault_vec`: out — 0 on normal return, else `0x100 | vector` (`0..15`)
+  - `+0x16` `dd fault_eip`: out — faulting 32-bit `EIP` when `fault_vec != 0`
+  - `+0x1A` `dd idt32_off`: 32-bit offset in `ds32` of a 4 KB scratch region (`+0x000..+0x7FF` 256-entry 32-bit IDT, `+0x800..+0x8FF` IRQ/exception/return stubs, `+0x900..+0x97F` `os88_hostcall` entry)
+- **Host callback protocol (`idt32_off + 0x900`)**: 32-bit cdecl function
+  `uint32_t os88_hostcall(uint32_t fn, uint32_t a1, uint32_t a2, uint32_t a3)`.
+  `SEG_CALL32` switches back to 16-bit `mega_idtr`, releases `[sch_lock]`,
+  enables `IF`, and far-calls `caller_cs:host_cb` with `DS = caller_ds`,
+  `ES = MEGA_SEL_MXT`, `SI = mega_c32_hcargs` (four dwords: `fn, a1, a2, a3`).
+  `host_cb` returns its 32-bit result in `DX:AX` via `retf`. Before resuming
+  32-bit execution, `SEG_CALL32` recomputes `idtr32` from
+  `mega_selbase(cs32) + idt32_off` so any pool compaction triggered during the
+  host callback is transparent.
+
+### 141.3 Package layout, arena, and refusal paths
+
+- `apps/doom/doom.asm` assembles `DOOM.O88` (`OS88_HIGH | OS88_HIGHMEM | OS88_F_ICON`, `PKG_MEGA` arm). On non-mega kernels or below `CPU_386`, `doom_entry` toasts `"Needs kern_mega + 386+"` and returns `CF = 1` (§20.18, §47).
+- Arena claim: `OSAPI_MEM_HUGE` with `HUGE_NOBRIDGE` (`BX = HUGE_NOBRIDGE`), sizing dynamically up to 6,144 KB (minimum 2,560 KB). If the pool lacks 2,560 KB contiguous, `doom_entry` toasts `"Need 2.5MB extended RAM"` and refuses cleanly.
+- `DOOM32.BIN` is read from the launch folder (or `\DOOM\`) into the flat arena at offset `0x1000` using the huge claim's 64 KB window selectors, followed by zeroed BSS, a 64 KB stack at the top of the arena, and DOOM's zone heap (`Z_Init`) occupying the remaining contiguous megabytes.
+- IWAD discovery: opens the argument file (`OSAPI_ARG_FILE`) if launched on a `.WAD`, else searches the launch folder and `\DOOM\` / `C:\` for `DOOM1.WAD`, `DOOM.WAD`, `DOOM2.WAD`, `FREEDOOM1.WAD`, `FREEDOOM2.WAD`. Lumps are read on demand through the host callback using `OSAPI_FILE_READ_SEQ` / `OSAPI_FILE_READ_AT`.
+
+### 141.4 Windowed and Fullscreen display modes
+
+- **Windowed mode** (default at launch, 320×200 content rect):
+  - **VESA 8bpp** (`VID_VESA`, `DH == 8`): loads DOOM's active 256-color palette into DAC entries `16..255` via `OSAPI_GFX_BLITD` (`CX = 0`), remapping pixels in 32-bit code to `16..255` so desktop indices `0..15` stay untouched, and blits the 320×200 framebuffer in one `OSAPI_GFX_BLITD` call.
+  - **VGA / EGA 4bpp** (`DH == 4`): maps DOOM's active PLAYPAL to os8088's 16-color palette using a 4×4 Bayer ordered dither LUT computed in 32-bit code whenever PLAYPAL changes, packing 320×200 pixels into 32,000 bytes (two pixels per byte, high nibble leftmost) in a dedicated 64 KB window of the arena and blitting in one `OSAPI_GFX_BLIT4` call per frame.
+  - **1bpp adapters** (`DH == 1`, Hercules / CGA): Bayer-dithered luminance into an 8,000-byte 1bpp band blitted via `OSAPI_GFX_BLIT1`.
+  - Windowed execution runs on a worker task (`OSAPI_TASK_SPAWN`) that steps DOOM via `SEG_CALL32`, notifies the UI task (`OSAPI_WM_WAKE`) when a new frame is ready, and yields (`OSAPI_TASK_YIELD`) so the desktop, menus, dragging, and other apps stay responsive.
+- **Fullscreen mode** (`OSAPI_FSX_RUN` bracket with `FSXM_VGA13`, 320×200×256):
+  - Entered via `Alt+Enter` (`KEY_ALTENTER`, §11.2.1.1) or `Game > Full Screen` when `fsxw_pick` finds a display supporting `FSXM_VGA13` (greyed when no display supports `FSXM_VGA13`, §47).
+  - Inside the bracket, VGA DAC registers (`0x3C8`/`0x3C9`) receive DOOM's full 256-color PLAYPAL directly (6-bit VGA DAC values), and each frame copies 64,000 bytes straight into `FSI_SEG:0` (`A000:0000`) via 32-bit `rep movsd`.
+  - Exited cleanly back to the desktop window via `Alt+Enter` (`os88alt_edge` on `OSAPI_KEY_MAP`) or `F10` / quitting DOOM, without restarting the engine or losing game state.
+
+### 141.5 Input and menu bar
+
+- **Keyboard**: full scancode polling via `OSAPI_KEY_MAP` (`KEYMAP_BYTES`) in both windowed (while frontmost) and fullscreen modes, translating XT set-1 scancodes into DOOM `KEY_*` press/release events (arrows/WASD, Ctrl fire, Space use, Shift run, `,`/`.` strafe, `1`-`7` weapons, Tab automap, Esc menu, Enter, Y/N, `F1`-`F10`, `+`/`-` screen size, Pause).
+- **Mouse**: relative motion and buttons via `OSAPI_MOUSE_REL` + `OSAPI_MOUSE` inside fullscreen mode (and when captured in windowed mode) fed as `ev_mouse` events.
+- **Menu bar**: `Game` (`Full Screen / Windowed` `Alt+Enter`, `Open WAD...`, `Pause`, `Quit`) and `Help` (`Controls`, `About DOOM...`).
+
 ## 150. BASIC/8088 — the language as a package (`apps/basic/`)
 
 **The language is called BASIC/8088**, after the machine it is for and in the

@@ -3786,14 +3786,8 @@ DRIVERS += $(BUILD)/httppage.drv
 # it is wanted, and the tick needs the file to be there. kern_small filters
 # it back out with the rest ($(SMALLDRIVERS)).
 DRIVERS += $(BUILD)/vesa.drv
-# PCIETHER.DRV - PCI network cards, the RTL8139 first (SPEC.md 125). A drv_tab
-# row with SYSTEM.CFG bit 11 on every big build since 125.1 widened it from
-# kern_mega, not wanted by default: its probe asks the PCI BIOS and is refused
-# below a 386 before that, so a disk that carries it costs a machine with no
-# PCI bus one directory slot and nothing read. Not on the 360KB system disk
-# ($(SYS360OMITDRV)): no XT has a PCI bus. kern_small filters it back out
-# ($(SMALLDRIVERS) is a restatement that never held it)
-DRIVERS += $(BUILD)/pciether.drv
+# PCIETHER.DRV is gone as a FILE (SPEC.md 72.25): its RTL8139 is a backend of
+# ETHER.DRV, and the big builds' PCI row (bit 11) loads ETHER.DRV.
 # ZIP.DRV - SPEC.md 138's Iomega Zip drive on a parallel port. A drv_tab row
 # with SYSTEM.CFG bit 14, not wanted by default (attach writes the connect
 # sequence to a printer port). On every driver kernel's system disks, the
@@ -4478,9 +4472,8 @@ COREAPPS360 := $(CORE_TOOLS360) $(CORE_GAMES360)
 # 286 has. 22 of the 706 512-byte clusters, taken off so the disk keeps 10KB
 # free with a 5KB driver still to come. A 286 booting from a 360KB drive is
 # possible and odd; the 720KB, 1.44MB and 1.2MB system disks keep all three.
-# PCIETHER.DRV (SPEC.md 125.6) is the FOURTH for the same reason one bus
-# along: it refuses below a 386 and no XT has a PCI slot, and at 22 clusters
-# it would take two thirds of what the disk has left.
+# PCIETHER.DRV was the FOURTH until SPEC.md 72.25 made its card a backend of
+# ETHER.DRV, which every system disk carries anyway.
 # System Check's manifest marks them OPTIONAL (118.2.3), so a hard disk
 # installed from this disk is not reported as missing them.
 # The WIDE CONTROL PANEL (SPEC.md 135.2) is the FIFTH, the owner's decision
@@ -4494,7 +4487,7 @@ COREAPPS360 := $(CORE_TOOLS360) $(CORE_GAMES360)
 # 2026-11-30: with ZIP.DRV (SPEC.md 138) on the disk too, the two drivers took
 # it to 706 of 706 clusters and a 360KB machine could not write SYSTEM.CFG.
 # The game port's 17 clusters came off; 720KB and larger system disks keep it.
-SYS360OMITDRV = $(BUILD)/cdrom.drv $(HMAIMG) $(BUILD)/xmem.drv $(BUILD)/pciether.drv \
+SYS360OMITDRV = $(BUILD)/cdrom.drv $(HMAIMG) $(BUILD)/xmem.drv \
                 $(KMODDIR)/cpwide.drv $(BUILD)/joystick.drv
 DRIVERS360 = $(if $(filter $(BUILD)/cdrom.drv,$(DRIVERS)),,$(error \
     DRIVERS360 filters $(BUILD)/cdrom.drv out of DRIVERS and it is not \
@@ -4881,9 +4874,10 @@ $(shell mkdir -p $(BUILD); \
 # also why it is a prerequisite below.
 $(BUILD)/saver.bin: drivers/saver/saver.asm drivers/saver/svcube.inc \
                     drivers/saver/svstars.inc drivers/saver/svshape.inc \
-                    drivers/saver/svfish.inc drivers/saver/svcfg.inc \
+                    drivers/saver/svfish.inc drivers/saver/svcoffee.inc \
+                    drivers/saver/svcfg.inc \
                     apps/wire/wiresin.inc drivers/os88drv.inc apps/os88api.inc \
-                    apps/os88ui.inc apps/os88line.inc apps/os88gfx.inc \
+                    apps/os88ui.inc apps/os88gfx.inc \
                     | $(BUILD)
 	$(NASM) -f bin -w+error $(SAVDEF) -I drivers/ -I apps/ -I drivers/saver/ \
 		-I apps/wire/ -o $@ drivers/saver/saver.asm
@@ -4891,6 +4885,19 @@ $(BUILD)/saver.bin: drivers/saver/saver.asm drivers/saver/svcube.inc \
 
 $(BUILD)/saver.drv: $(BUILD)/saver.bin tools/os88drv.py $(PKGZSTAMP)
 	$(OS88DRV) $(BUILD)/saver.bin -o $@
+
+# Flying Coffee's optional 16-colour VGA sprite sheet (SPEC.md 79.5.12).
+# Transparent 'CZ' LZ4 container expanded on read by OSAPI_FILE_READ; rides
+# every 720KB, 1.2MB, 1.44MB, mega, emu and live system disk, and util360.img
+# at 360KB (like UTILWALL360, keeping os8088-360.img and setup-360.img paired;
+# SAVER.DRV falls back cleanly to its built-in 1bpp sprites when absent).
+COFFEEVGA     := $(BUILD)/coffee.vga
+COFFEEVGAARG  := SYSTEM:$(COFFEEVGA)
+
+$(COFFEEVGA): drivers/saver/mkcoffeevga.py tools/os88cz.py tools/os88lz.py $(PKGZSTAMP) | $(BUILD)
+	python3 drivers/saver/mkcoffeevga.py -o $@.raw
+	python3 tools/os88cz.py pack $@.raw -o $@ $(if $(filter lzb,$(PKGZ)),--lzb,$(if $(filter store,$(PKGZ)),--store,--lz4))
+	@rm -f $@.raw
 
 # THMPAL.DRV - the Customize... window for Color's eight presets (SPEC.md
 # 76.14). An overlay for SAVER.DRV's own two reasons: it is mostly DATA (ten
@@ -5473,10 +5480,23 @@ endif
 ifeq ($(ETHPROF),1)
 ETHDEF += -DETHPROF
 endif
+# ETHDIAG=1 is a FIELD build (docs/plans/completed/ETHER-3COM-PLAN.md S8): on a 3c509
+# the page's Router and Name rows read the card's own registers instead - M
+# media status (0800h = link beat seen), S receive status, F receive FIFO
+# free, C the internal configuration's high word (bits 1:0 the RAM
+# partition), D frames dropped, T the last transmit status. EL3NOSPLIT=1
+# leaves the RAM partition as the EEPROM set it, the A/B against SPEC.md
+# 72.27's 1:3. Neither ships.
+ifeq ($(ETHDIAG),1)
+ETHDEF += -DETHDIAG
+endif
+ifeq ($(EL3NOSPLIT),1)
+ETHDEF += -DEL3_NOSPLIT
+endif
 # There WAS an ETHPUMP=1 here - a driver-side worker that drained the ring
 # instead of every socket verb draining it on the caller's task. It was built,
 # measured on the 5150 and removed: SPEC.md 72.19 is the record.
-ETHSTAMP := $(BUILD)/.ether-$(if $(ETHBASE),$(ETHBASE),auto)-$(if $(ETHIP),$(ETHIP),dhcp)-$(if $(ETHPROF),prof,noprof)
+ETHSTAMP := $(BUILD)/.ether-$(if $(ETHBASE),$(ETHBASE),auto)-$(if $(ETHIP),$(ETHIP),dhcp)-$(if $(ETHPROF),prof,noprof)-$(if $(ETHDIAG),diag,nodiag)-$(if $(EL3NOSPLIT),nosplit,split)
 $(shell mkdir -p $(BUILD); \
         [ -f $(ETHSTAMP) ] || { rm -f $(BUILD)/.ether-* $(BUILD)/ether.bin \
                                       $(BUILD)/ether.drv; \
@@ -5488,7 +5508,11 @@ $(shell mkdir -p $(BUILD); \
 # did nothing; the profiler's own symbol reader is what caught it, because it
 # re-assembles the source and refuses a build/ether.bin that does not match.
 $(BUILD)/ether.bin: drivers/ether/ether.asm drivers/ether/ne2000.inc \
-                    drivers/ether/ethdrv.inc drivers/ether/nicne2k.inc \
+                    drivers/ether/ethdrv.inc drivers/ether/nicslot.inc \
+                    drivers/ether/nic8390.inc drivers/ether/el2.inc \
+                    drivers/ether/el3.inc \
+                    drivers/pciether/nicpci.inc drivers/pciether/pci.inc \
+                    drivers/pciether/rtl8139.inc \
                     drivers/ether/inet.inc drivers/ether/tcp.inc \
                     drivers/ether/dns.inc drivers/ether/etherui.inc \
                     drivers/ether/ethcfg.inc drivers/ether/ethprof.inc \
@@ -5498,8 +5522,8 @@ $(BUILD)/ether.bin: drivers/ether/ether.asm drivers/ether/ne2000.inc \
                     drivers/wirezone.inc \
                     apps/os88api.inc apps/os88ui.inc apps/os88line.inc \
                     | $(BUILD)
-	$(NASM) -f bin -w+error $(ETHDEF) -I drivers/ether/ -I drivers/net/ \
-	        -I drivers/ -I apps/ -o $@ $<
+	$(NASM) -f bin -w+error $(ETHDEF) -I drivers/ether/ -I drivers/pciether/ \
+	        -I drivers/net/ -I drivers/ -I apps/ -o $@ $<
 	@echo "ether:  $(call FILESIZE,$@) bytes"
 
 $(BUILD)/ether.bin: $(ETHSTAMP)
@@ -5507,32 +5531,6 @@ $(BUILD)/ether.bin: $(ETHSTAMP)
 $(BUILD)/ether.drv: $(BUILD)/ether.bin tools/os88drv.py $(PKGZSTAMP) $(PKGZBSTAMP) Makefile
 	python3 tools/os88drv.py $(if $(PKGZ),--compress-if=$(PKGZBFMT)) $< -o $@
 
-# PCIETHER.DRV (SPEC.md 125): the PCI half of the above, every big build's. It is
-# ether.asm's body (ethdrv.inc) and the stack's includes SHARED AS SOURCE over
-# a PCI backend, so every file the stack is made of is a prerequisite, and
-# ETHER.DRV's knobs (ETHDEF: a baked-in base or address, the stage timers) are
-# NOT passed - none of them means anything on a PCI bus. It rides $(DRIVERS),
-# so every big system disk but the 360KB one carries it (SPEC.md 125.6).
-$(BUILD)/pciether.bin: drivers/pciether/pciether.asm drivers/pciether/pcifamily.inc \
-                       drivers/pciether/pci.inc drivers/pciether/rtl8139.inc \
-                       drivers/ether/ethdrv.inc \
-                       drivers/ether/inet.inc drivers/ether/tcp.inc \
-                       drivers/ether/dns.inc drivers/ether/etherui.inc \
-                       drivers/ether/ethcfg.inc drivers/ether/ethprof.inc \
-                       drivers/ether/ethstate.inc drivers/ether/ethsock.inc \
-                       drivers/ether/ethusr.inc \
-                       drivers/net/netpkg.inc drivers/os88drv.inc \
-                       drivers/wirezone.inc \
-                       apps/os88api.inc apps/os88ui.inc apps/os88line.inc \
-                       | $(BUILD)
-	$(NASM) -f bin -w+error -I drivers/pciether/ -I drivers/ether/ \
-	        -I drivers/net/ -I drivers/ -I apps/ -o $@ $<
-	@echo "pciether: $(call FILESIZE,$@) bytes"
-
-$(BUILD)/pciether.drv: $(BUILD)/pciether.bin tools/os88drv.py $(PKGZSTAMP)
-	$(OS88DRV) $(BUILD)/pciether.bin -o $@
-
-all: $(BUILD)/pciether.drv
 
 # IT CARRIES THE WHOLE TCP/IP STACK NOW (SPEC.md 62.11.1): /N serves sockets,
 # and the stack it serves them with is drivers/ether's own, over a packet
@@ -5627,10 +5625,10 @@ $(SETUPISO): $(SETUPUSB) $(SYSDOCRAW) tools/os88iso.py
 $(MEGASETUPISO): $(MEGASETUPUSB) $(SYSDOCRAW) tools/os88iso.py
 	python3 tools/os88iso.py -o $@ --boot-image $(MEGASETUPUSB) --file README.TXT=$(SYSDOCRAW)
 
-$(IMG) $(SETUPIMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
+$(IMG) $(SETUPIMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) $(COFFEEVGA) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(BUILD)/boot.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(COFFEEVGAARG) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # The 720KB 3.5" DD disk (SPEC.md 19). It is the geometry the machines
@@ -5642,10 +5640,10 @@ $(IMG) $(SETUPIMG): $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIM
 #
 # Same boot sector as the 360KB disk (see boot360.bin above): 9 spt, 2 heads,
 # 80 cylinders instead of 40, and the boot sector never counts cylinders.
-$(IMG720) $(SETUPIMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS720) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
+$(IMG720) $(SETUPIMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS720) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) $(COFFEEVGA) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 720 \
 		--boot $(BUILD)/boot360.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(filter-out $(addprefix SYSTEM:,$(SYS720OMIT)),$(SYSOPTIONALARGS)) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS720) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(COFFEEVGAARG) $(filter-out $(addprefix SYSTEM:,$(SYS720OMIT)),$(SYSOPTIONALARGS)) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS720) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # The 1.2MB 5.25" HD disk (SPEC.md 19). The geometry of the machine the 720KB
@@ -5669,10 +5667,10 @@ $(IMG720) $(SETUPIMG720): $(BUILD)/boot360.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS)
 # Its OWN boot sector, unlike the pair above it: 15 spt is a different track
 # shape, and boot/boot.asm's whole knowledge of a disk is SPT and HEADS. See
 # build/boot120.bin's rule for why that is three sectors and not four.
-$(IMG120) $(SETUPIMG120): $(BUILD)/boot120.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) tools/os88disk.py
+$(IMG120) $(SETUPIMG120): $(BUILD)/boot120.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(SYSWIMP) $(SYSOPTIONAL) $(STIKAPPS) $(SYSTOOLS) $(STIKNOTESTXT) $(SYSROOT) $(SYSINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) $(FACES) $(FACELIC) $(LOGOVID) $(BUILD)/video.o88 $(SYSWALL) $(COFFEEVGA) tools/os88disk.py
 	python3 tools/os88disk.py -o $@ --size 1200 \
 		--boot $(BUILD)/boot120.bin --kernel $(KERNFILE) \
-		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
+		$(DRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(COFFEEVGAARG) $(SYSOPTIONALARGS) $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSROOTARG) $(SYSINST) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(SYSVIDARGS) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # ETHERTEST - the system disk with a SYSTEM.CFG that already asks for the
@@ -8480,6 +8478,7 @@ $(BUILD)/browser.bin: apps/browser/browser.asm apps/browser/brnet.inc \
 # the two cannot drift (SPEC.md 20.11) - the same reason tests/socktest has it.
 $(BUILD)/telnet.bin: apps/telnet/telnet.asm apps/telnet/tetxt.inc \
                      apps/telnet/teansi.inc apps/telnet/tezm.inc \
+                     apps/telnet/teser.inc \
                      apps/os88m83.inc apps/os88dec.inc \
                      apps/os88con.inc apps/os88cp437.inc apps/os88text.inc \
                      apps/os88api.inc \
@@ -12078,6 +12077,58 @@ $(BUILD)/breadxt-check360.img: $(BUILD)/breadxt.o88 $(BREADXTFILES) $(BUILD)/bbn
 	python3 tools/os88disk.py -o $@ --size 360 $(BUILD)/breadxt.o88 $(BREADXTFILES) $(BUILD)/bbnum.o88 $(BREADXTBRIDGES)
 	@python3 tools/os88disk.py --verify $@
 .PHONY: breadxtcheckdisk
+
+# --- PrintWorks XT, desktop publishing for os8088 (docs/PRINTWORKS-SPEC.md) ---
+$(eval $(call CC_PACKAGE,printwrk,printwrk,PRINTWRK.OVL,$(BUILD)/PWCORE.BIN,part,$(BUILD)/PWFONT.BIN $(BUILD)/PWVEC.BIN $(BUILD)/PWTHUMB.BIN $(BUILD)/PWCHOOS.BIN $(BUILD)/PWFONTHD.BIN))
+PRINTWRKSRC := $(wildcard apps/printwrk/*.c apps/printwrk/*.h)
+PWARTPARTS  := $(BUILD)/PWCORE.BIN $(BUILD)/PWFONT.BIN $(BUILD)/PWFONTHD.BIN $(BUILD)/PWVEC.BIN $(BUILD)/PWTHUMB.BIN $(BUILD)/PWCHOOS.BIN
+$(PWARTPARTS) apps/printwrk/pw_art_ids.h apps/printwrk/icon.inc apps/printwrk/assoc.inc apps/printwrk/glyph.inc: \
+        tools/os88pwart.py tools/pw_clipart.py \
+        $(wildcard apps/win16/fonts/*.txt) $(wildcard apps/pagedesk/fonts/*.t88) \
+        faces/archivo.t88 faces/charter.t88 | $(BUILD)
+	python3 tools/os88pwart.py build --build-dir $(BUILD) --app-dir apps/printwrk
+$(BUILD)/printwrk.raw.asm: $(PRINTWRKSRC) apps/printwrk/pw_art_ids.h apps/cc/gk.h
+$(BUILD)/printwrk.bin: $(wildcard apps/printwrk/*.inc) apps/printwrk/icon.inc \
+                       apps/printwrk/assoc.inc apps/printwrk/glyph.inc \
+                       apps/breadxt/draw.inc apps/cc/gk.inc apps/os88ui.inc \
+                       apps/os88img.inc apps/os88rgb.inc
+
+#> [Applications] printworks :: PrintWorks XT desktop publishing (cards, banners, calendars, printing)
+printworks: $(BUILD)/printwrk.o88
+PRINTWRKSAMP := $(addprefix $(BUILD)/pwsamp/,BIRTHDAY.PWX BANNER.PWX YARDSALE.PWX CALENDAR.PWX LABELS.PWX LETTERHD.PWX ENVELOPE.PWX CERT.PWX BAKESALE.PWX) \
+                apps/printwrk/art/STAR.SVG apps/printwrk/art/TROPHY.SVG
+PRINTWRKFILES := $(BUILD)/printwrk.o88
+#> [Applications] printworksdisk :: PrintWorks XT software disk in all four floppy geometries
+printworksdisk: $(BUILD)/printwrk.img $(BUILD)/printwrk720.img $(BUILD)/printwrk120.img $(BUILD)/printwrk360.img
+$(BUILD)/printwrk.img: $(PRINTWRKFILES) $(BUILD)/pwsamp.stamp apps/printwrk/art/STAR.SVG apps/printwrk/art/TROPHY.SVG tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 1440 $(BUILD)/printwrk.o88 $(PRINTWRKSAMP)
+	@python3 tools/os88disk.py --verify $@
+$(BUILD)/printwrk720.img: $(PRINTWRKFILES) $(BUILD)/pwsamp.stamp apps/printwrk/art/STAR.SVG apps/printwrk/art/TROPHY.SVG tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 720 $(BUILD)/printwrk.o88 $(PRINTWRKSAMP)
+	@python3 tools/os88disk.py --verify $@
+$(BUILD)/printwrk120.img: $(PRINTWRKFILES) $(BUILD)/pwsamp.stamp apps/printwrk/art/STAR.SVG apps/printwrk/art/TROPHY.SVG tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 1200 $(BUILD)/printwrk.o88 $(PRINTWRKSAMP)
+	@python3 tools/os88disk.py --verify $@
+$(BUILD)/printwrk360.img: $(PRINTWRKFILES) $(BUILD)/pwsamp.stamp apps/printwrk/art/STAR.SVG apps/printwrk/art/TROPHY.SVG tools/os88disk.py
+	python3 tools/os88disk.py -o $@ --size 360 $(BUILD)/printwrk.o88 $(PRINTWRKSAMP)
+	@python3 tools/os88disk.py --verify $@
+
+$(BUILD)/pwhost/t_printwrk: apps/printwrk/hosttest/t_printwrk.c $(PRINTWRKSRC) apps/printwrk/pw_art_ids.h
+	@mkdir -p $(BUILD)/pwhost
+	$(CC) -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+		-DPW_HOST_TEST -I apps/printwrk -I apps/printwrk/hosttest $< -o $@
+
+$(BUILD)/pwsamp.stamp: $(BUILD)/pwhost/t_printwrk
+	@mkdir -p $(BUILD)/pwsamp
+	$(BUILD)/pwhost/t_printwrk --emit-samples $(BUILD)/pwsamp
+	@touch $@
+
+#> [Test] printworkshost :: PrintWorks XT host tests (PWX codec, geometry, calendars, undo, ESC/P & PBM oracles)
+printworkshost: $(BUILD)/pwhost/t_printwrk
+	$(BUILD)/pwhost/t_printwrk
+	python3 tools/pw_escp_decode.py --selfcheck $(BUILD)/pwhost
+
+.PHONY: printworks printworksdisk printworkshost
 
 # --- Byteopoly, the vintage-computer trading game, in C (SPEC.md 131) -------
 # One C package, BYTEOPLY.O88: the resident image, an eager embedded overlay
@@ -17241,12 +17292,12 @@ $(BUILD)/emu.img: KMODDIR := $(EMUDIR)
 # gate's own SYSTEM.CFG with bit 5 set, which is the absolute mouse's bit and
 # not its row number (drv_cfgbit), and it is reused verbatim rather than copied.
 $(BUILD)/emu.img: $(EMUDRIVERS) $(SYSAPPS) $(SYSWIMP) $(STIKAPPS) $(STIKNOTESTXT) $(SYSROOT) $(EMUINST) $(COREAPPS) $(SYSDOC) $(SYSLOGO) \
-                  $(FACES) $(FACELIC) $(BUILD)/vmmcfg/system.cfg $(SYSWALL) \
+                  $(FACES) $(FACELIC) $(BUILD)/vmmcfg/system.cfg $(SYSWALL) $(COFFEEVGA) \
                   tools/os88disk.py
 	@$(MAKE) BUILD=$(EMUDIR) KERN_EMU=1 $(EMUDIR)/boot.bin $(EMUDIR)/boothd.sys $(EMUDIR)/coldhma.sys
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(EMUDIR)/boot.bin --kernel $(EMUDIR)/$(KERNNAME) \
-		$(EMUDRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG) $(EMUINST) $(COREAPPSARGS) $(SYSDOC) \
+		$(EMUDRIVERS) $(SYSAPPSARGS) $(SYSWIMPARGS) $(SYSWALLARGS) $(COFFEEVGAARG) $(STIKARGS) $(STIKNOTESARG) $(SYSROOTARG) $(EMUINST) $(COREAPPSARGS) $(SYSDOC) \
 		$(SYSLOGOARG) $(FACESARG) $(BUILD)/vmmcfg/system.cfg \
 		$(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
@@ -17797,13 +17848,11 @@ MEGATOOLSARGS = SYSTEM:$(BUILD)/syscheck.o88 SYSTEM:$(MEGADIR)/fscheck.drv
 # NO COLDHMA.SYS and no XMEM.DRV: the HMA and everything above it are
 # kern_mega's own (kernel/mega.inc), and xm_sniff never asks for either.
 #
-# PCIETHER.DRV (SPEC.md 125.1, 125.6) rides $(DRIVERS) since 125.1 put its row
-# on every big build, so kern_mega's disks take it from there like the rest.
-# The guard is what this list used to be: a mega disk that silently shipped
-# without the driver would pass every check and have no PCI card in it.
+# The PCI row loads ETHER.DRV (SPEC.md 72.25), which every disk carries: the
+# guard is that a mega disk cannot ship without it.
 # LIGHTPEN.DRV is filtered out: kern_mega has no pen row (SPEC.md 9.17).
-MEGADRIVERS = $(if $(filter $(BUILD)/pciether.drv,$(DRIVERS)),,$(error \
-    MEGADRIVERS expects $(BUILD)/pciether.drv in DRIVERS - SPEC.md 125.6))$(filter-out \
+MEGADRIVERS = $(if $(filter $(BUILD)/ether.drv,$(DRIVERS)),,$(error \
+    MEGADRIVERS expects $(BUILD)/ether.drv in DRIVERS - SPEC.md 72.25))$(filter-out \
     %/coldhma.sys %/xmem.drv %/lightpen.drv,$(DRIVERS))
 $(BUILD)/mega.img $(MEGASETUPIMG): KMODDIR := $(MEGADIR)
 # The ordinary images assemble the shared kernel/boot/DOS inputs; the setup
@@ -17814,12 +17863,12 @@ $(MEGASETUPIMG): $(BUILD)/mega.img
 # -DKD_MEGA, into $(MEGADIR)/kdos/, so the shipped $(SYSROOT) stays
 # byte-identical and a copy carried to the other kernel refuses in a sentence.
 $(BUILD)/mega.img $(MEGASETUPIMG): $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS) $(SYSWIMP)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
-                   $(FACES) $(FACELIC) $(SYSWALL) tools/os88disk.py $(MEGASRC)
+                   $(FACES) $(FACELIC) $(SYSWALL) $(COFFEEVGA) tools/os88disk.py $(MEGASRC)
 	@$(if $(SETUPARG),:,$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot.bin $(MEGADIR)/boothd.sys $(MEGADIR)/kdos/DOS.O88)
 	@$(if $(SETUPARG),:,$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88)
 	python3 tools/os88disk.py -o $@ --size 1440 \
 		--boot $(MEGADIR)/boot.bin --kernel $(MEGADIR)/$(KERNNAME) \
-		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
+		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(COFFEEVGAARG) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
 		$(SYSLOGOARG) $(FACESARG) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # ...and the 1.2MB 5.25" HD twin (kern_mega's
@@ -17834,12 +17883,12 @@ $(MEGASETUP120): $(BUILD)/mega120.img
 # reading a file the other is still writing reads it as 0 bytes)
 $(BUILD)/mega120.img: | $(BUILD)/mega.img
 $(BUILD)/mega120.img $(MEGASETUP120): $(MEGADRIVERS) $(MEGAINST) $(call MEGASUB,$(SYSAPPS) $(SYSWIMP)) $(call MEGASUB,$(SYSOPTIONAL)) $(STIKAPPS) $(STIKNOTESTXT) $(call MEGASUB,$(COREAPPS)) $(SYSDOC) $(SYSLOGO) \
-                   $(FACES) $(FACELIC) $(SYSWALL) tools/os88disk.py $(MEGASRC)
+                   $(FACES) $(FACELIC) $(SYSWALL) $(COFFEEVGA) tools/os88disk.py $(MEGASRC)
 	@$(if $(SETUPARG),:,$(MAKE) BUILD=$(MEGADIR) KERN_MEGA=1 $(if $(NOKZIP),NOKZIP=1) $(MEGADIR)/boot120.bin $(MEGADIR)/boothd.sys $(MEGADIR)/kdos/DOS.O88)
 	@$(if $(SETUPARG),:,$(MAKE) KMODDIR=$(BUILD) $(BUILD)/syscheck.o88)
 	python3 tools/os88disk.py -o $@ --size 1200 \
 		--boot $(MEGADIR)/boot120.bin --kernel $(MEGADIR)/$(KERNNAME) \
-		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
+		$(MEGADRIVERS) $(MEGATOOLSARGS) $(MEGASYSAPPSARGS) $(addprefix SYSTEM:,$(call MEGASUB,$(SYSWIMP))) $(SYSWALLARGS) $(COFFEEVGAARG) $(MEGASYSOPTARGS) $(STIKARGS) $(STIKNOTESARG) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
 		$(SYSLOGOARG) $(FACESARG) $(SETUPARG) $(APPDATAFOLDER) $(AUTOFOLDER) $(STIKNOTESOPT)
 
 # MEGACDTEST - kern_mega's CD-ROM machine disks (SPEC.md 119.7):
@@ -17884,11 +17933,11 @@ megacdtest: $(BUILD)/megacdtest.img $(BUILD)/megacdsim.img $(BUILD)/cdfix.iso $(
 # shape on kern_mega: build/mega.img's files with a SYSTEM.CFG that already
 # wants PCIETHER.DRV, so the card is up and DHCP has run before the first paint
 # and tests/pciether.py reads state instead of clicking. **THE BIT IS THE
-# KERNEL'S AND NOT THIS FILE'S**: kernel/driver.inc's drv_cfgbit assigns it
-# (SPEC.md 125.5, 125.8 item 2), and PCIETHER_CFGBIT is the one place this tree
-# names it for a disk - 11 being the first bit after HTTPFS.DRV's 10. It is a
-# variable so that the kernel agent's choice is one edit; `make pciethertest
-# PCIETHER_CFGBIT=<n>` overrides it, and the disk is rebuilt when it changes.
+# KERNEL'S AND NOT THIS FILE'S**. 11 was the PCI Ethernet row's (SPEC.md
+# 125.5); that row is retired (72.25) and CFG_BOOT reads bit 11 as the
+# Ethernet row's bit 4, so this disk is DELIBERATELY the old settings file -
+# the card coming up is the compatibility path working. `make pciethertest
+# PCIETHER_CFGBIT=4` is the plain Ethernet bit; the disk rebuilds when it changes.
 # Boot it on QEMU with an RTL8139 (`make run-pciether`, tests/pciether.py):
 # Bochs has no 8139 and MartyPC no NIC at all (docs/TESTING.md).
 PCIETHER_CFGBIT ?= 11
@@ -17926,10 +17975,10 @@ $(BUILD)/megaether.img: $(BUILD)/mega.img $(BUILD)/system.cfg
 		$(MEGADRIVERS) $(MEGASYSAPPSARGS) $(MEGASYSOPTARGS) $(STIKARGS) $(MEGAINST) APPS:$(MEGADIR)/kdos/DOS.O88 $(MEGACOREARGS) $(SYSDOC) \
 		$(SYSLOGOARG) $(FACESARG) $(BUILD)/system.cfg $(APPDATAFOLDER)
 
-#> [Gate disks] pciethertest :: kern_mega with PCIETHER.DRV already wanted in SYSTEM.CFG (QEMU's RTL8139)
+#> [Gate disks] pciethertest :: kern_mega with the PCI Ethernet row already wanted in SYSTEM.CFG (QEMU's RTL8139)
 .PHONY: pciethertest
 pciethertest: $(BUILD)/pciethertest.img
-	@echo "pciethertest: build/pciethertest.img - kern_mega, PCIETHER.DRV already wanted"
+	@echo "pciethertest: build/pciethertest.img - kern_mega, the PCI Ethernet row already wanted"
 	@echo "              (SYSTEM.CFG bit $(PCIETHER_CFGBIT)). Pair it with build/megaapps.img."
 	@echo "              Run it with: python3 tests/pciether.py"
 	@echo "              Look at it: make run-pciether (QEMU, an RTL8139 on slirp);"
@@ -17946,10 +17995,10 @@ $(BUILD)/pcibigtest.img: $(BUILD)/boot.bin $(KERNFILE) $(DRIVERS) $(SYSAPPS) $(S
 		$(DRIVERS) $(SYSAPPSARGS) $(SYSROOTARG) $(COREAPPSARGS) $(SYSDOC) $(SYSLOGOARG) $(FACESARG) \
 		$(BUILD)/pciethercfg/system.cfg --folder SYSTEM/APPDATA
 
-#> [Gate disks] pcibigtest :: the same PCIETHER.DRV gate on kern_big's 1.44MB system disk
+#> [Gate disks] pcibigtest :: the same PCI Ethernet gate on kern_big's 1.44MB system disk
 .PHONY: pcibigtest
 pcibigtest: $(BUILD)/pcibigtest.img
-	@echo "pcibigtest: build/pcibigtest.img - kern_big, PCIETHER.DRV already wanted"
+	@echo "pcibigtest: build/pcibigtest.img - kern_big, the PCI Ethernet row already wanted"
 	@echo "            (SYSTEM.CFG bit $(PCIETHER_CFGBIT)). Pair it with build/apps.img."
 	@echo "            Run it with: python3 tests/pciether.py --big"
 	@echo "            Look at it: make run-pcibig (QEMU, an RTL8139 on slirp)"
@@ -19846,10 +19895,11 @@ UTIL_DOS := $(APPS_DOS) $(APPS_DOSCZ)
 # the owner's D17 of 2026-11-30): on the 360KB system disk its 16 clusters are
 # what DESKWALL.WAL and SYSTEM.CFG need to be saved at all. The 720KB, 1.2MB
 # and 1.44MB system disks keep it at their root.
-UTIL360 := $(UTIL_PKGS) $(UTIL_FSCK) $(UTIL_DOS) $(UTILWALL360) $(SYSDOC)
+UTIL360 := $(UTIL_PKGS) $(UTIL_FSCK) $(UTIL_DOS) $(UTILWALL360) $(COFFEEVGA) $(SYSDOC)
 UTILARGS360 := $(UTIL_PKGS) $(UTIL_FSCK) $(SYSDOC) \
                $(addprefix SYSTEM/DOS:,$(UTIL_DOS)) \
                $(addprefix WALLPAPR:,$(UTILWALL360)) \
+               $(COFFEEVGAARG) \
                $(MEDIAFOLDER) $(APPDATAFOLDER)
 
 $(UTILIMG360): $(UTIL360) tools/os88disk.py
@@ -20490,7 +20540,7 @@ LIVEISO := $(BUILD)/os8088.iso
 # so a seventh design lands here the day it lands there.
 LIVESYSARGS := $(addprefix SYSTEM:,$(filter-out $(APPSYS),$(SYSAPPS))) \
                $(STIKARGS) $(SYSTOOLSARGS) $(STIKNOTESARG) $(SYSWIMPARGS) \
-               $(SYSWALLARGS)
+               $(SYSWALLARGS) $(COFFEEVGAARG)
 # THE FOUR PACKAGES THAT RIDE NO FLOPPY, AND THE DOCUMENTS MEDIA/ LACKED.
 # RECORDER (SPEC.md 35.1), HELLO (27.0), PACMAN (89) and SCRIBE (95) are built
 # by `all` and shipped nowhere, and every one of those decisions is an argument
@@ -20547,8 +20597,8 @@ LIVESYSARGS := $(addprefix SYSTEM:,$(filter-out $(APPSYS),$(SYSAPPS))) \
 # because the XMASTREE block that defines XMPACKS comes later in this file).
 XMLIVEFILES := $(addprefix $(BUILD)/xmastree/,XMBASE.XPK XMROOM1.XPK XMROOM2.XPK XMMONO.XPK) \
                $(BUILD)/xmastree/XMCGA.XPK $(BUILD)/xmascga.o88
-LIVEPKGDEPS := $(SYSOPTIONAL) $(SYSWIMP) $(SYSWALL) $(BUILD)/recorder.o88 $(BUILD)/hello.o88 \
-               $(BUILD)/byteoply.o88 $(TWOBROOT) $(TWOBDATA) \
+LIVEPKGDEPS := $(SYSOPTIONAL) $(SYSWIMP) $(SYSWALL) $(COFFEEVGA) $(BUILD)/recorder.o88 $(BUILD)/hello.o88 \
+               $(BUILD)/byteoply.o88 $(BUILD)/printwrk.o88 $(TWOBROOT) $(TWOBDATA) \
                $(BUILD)/xmastree.o88 apps/xmastree/HELP.TXT $(XMLIVEFILES) \
                $(SCRIBEDISK) $(MEDIA_EXTRA) $(MIDISONGS) $(XTMP3MP3) \
                $(WRDEMOWAVS) \
@@ -20558,6 +20608,7 @@ LIVEPKGDEPS := $(SYSOPTIONAL) $(SYSWIMP) $(SYSWALL) $(BUILD)/recorder.o88 $(BUIL
 # name, so the ten pictures are here once and not twice.
 LIVEPKGARGS := $(addprefix APPS:,$(BUILD)/recorder.o88 $(BUILD)/hello.o88) \
                $(addprefix BYTEOPLY:,$(BUILD)/byteoply.o88) \
+               $(addprefix PRINTWRK:,$(BUILD)/printwrk.o88) \
                $(addprefix XMASTREE:,$(BUILD)/xmastree.o88 apps/xmastree/HELP.TXT $(XMLIVEFILES)) \
                $(TWOBLIVEARGS) \
                $(addprefix SCRIBE:,$(SCRIBEDISK)) \
@@ -22508,7 +22559,7 @@ pentium-pciether: $(BUILD)/pciethertest.img $(BUILD)/megaapps.img
 clean:
 	find $(BUILD) -mindepth 1 -maxdepth 1 ! -name martypc ! -name cc \
 		! -name apple2-rom ! -name nasm3 ! -name gbtest ! -name rgbds \
-		! -name watcom ! -name soak \
+		! -name watcom ! -name soak ! -name doom-src ! -name doom-wad \
 		-exec rm -rf {} + 2>/dev/null || true
 	@rm -f $(BUILD)/apple2-rom/APPLE2.ROM
 
@@ -24524,3 +24575,52 @@ $(BUILD)/xmascga360.img: $(XMASCGADISKFILES) tools/os88disk.py Makefile
 	python3 tools/os88disk.py --verify $@
 .PHONY: xmascga xmascgadisk
 # ==== END XMASCGA ====
+
+# ==== DOOM for kern_mega on 386+ (SPEC.md 141) ====
+# On-demand only: plain `make` and `make mega` require neither clang nor
+# fetched DOOM sources/WADs. Run `tools/setup-doom.sh --wad` (or `make doomhdd`
+# which invokes it when missing) to fetch pinned doomgeneric + Shareware DOOM1.WAD.
+DOOM_SRC  := $(BUILD)/doom-src/doomgeneric
+DOOM_WAD  := $(BUILD)/doom-wad/DOOM1.WAD
+DOOM_HOST := apps/doom/os88doom.h apps/doom/os88libc.c apps/doom/dg_os88.c \
+             $(wildcard apps/doom/libc/*.h apps/doom/libc/sys/*.h)
+
+$(MEGAAPPDIR)/doom.bin: apps/doom/doom.asm apps/doom/doomicon.inc \
+                        apps/os88api.inc apps/os88fsxw.inc apps/os88rseq.inc \
+                        apps/os88alt.inc apps/os88ui.inc | $(MEGAAPPDIR)
+	nasm -f bin -w+error -DPKG_MEGA -I apps/ -I apps/doom/ -o $@ $<
+
+$(MEGAAPPDIR)/doom.o88: $(MEGAAPPDIR)/doom.bin tools/os88pkg.py $(PKGZSTAMP)
+	python3 tools/os88pkg.py --compress-if=lz4 $< -o $@
+
+$(BUILD)/doom32.bin: $(DOOM_HOST) apps/doom/build32.py tools/elf32flat.py | $(BUILD)
+	@if [ ! -f "$(DOOM_SRC)/doomgeneric.c" ]; then \
+		tools/setup-doom.sh --build-dir $(BUILD); \
+	fi
+	python3 apps/doom/build32.py --src $(DOOM_SRC) --app apps/doom \
+		--objdir $(BUILD)/doom32-obj -o $@ --map $(BUILD)/doom32.map
+
+#> [Applications] doom :: 32-bit DOOM for kern_mega on 386+ (DOOM.O88 + DOOM32.BIN, SPEC.md 141)
+doom: $(MEGAAPPDIR)/doom.o88 $(BUILD)/doom32.bin
+
+#> [Applications] doomhdd :: bootable kern_mega FAT16 hard-disk image with DOOM + Shareware DOOM1.WAD
+doomhdd: $(BUILD)/doomhdd.img
+$(BUILD)/doomhdd.img: KMODDIR := $(MEGADIR)
+$(BUILD)/doomhdd.img: $(BUILD)/mega.img $(BUILD)/mbr.bin $(MEGAAPPDIR)/doom.o88 $(BUILD)/doom32.bin tools/os88disk.py
+	@if [ ! -f "$(DOOM_WAD)" ]; then \
+		tools/setup-doom.sh --wad --build-dir $(BUILD); \
+	fi
+	python3 tools/os88disk.py -o $@ --hdd \
+		--mbr $(BUILD)/mbr.bin --boot $(MEGADIR)/boothd.sys \
+		--kernel $(MEGADIR)/kernel.sys \
+		$(MEGADRIVERS) \
+		SYSTEM:$(BUILD)/megak/apps/taskmgr.o88 \
+		DOOM:$(MEGAAPPDIR)/doom.o88 \
+		DOOM:$(BUILD)/doom32.bin \
+		DOOM:$(DOOM_WAD) \
+		--folder SYSTEM/APPDATA
+	@python3 tools/os88disk.py --verify-hdd $@
+	@echo "doomhdd: $@ - boot with: qemu-system-i386 -m 16 -drive file=$@,format=raw,if=ide -boot c"
+
+.PHONY: doom doomhdd
+# ==== END DOOM ====

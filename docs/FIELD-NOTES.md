@@ -19,7 +19,7 @@ Two rules the entries exist to serve:
   audio report sat here for months as a 5150 report and had come off PCem;
   the 5150 has no sound card.
 
-**Still open:** 3 (mechanism D), 10, 14, 19, 24.2, 28, 32, 43, 61, 63, 64, 66, 68, 69, 70, 72, and one residual
+**Still open:** 3 (mechanism D), 10, 14, 19, 24.2, 28, 32, 43, 61, 63, 64, 66, 68, 69, 70, 73, and one residual
 each in 33 and 37.
 
 ---
@@ -4507,7 +4507,38 @@ our writes back on all three chips.
 **To close:** the tester boots the rebuilt system disk. The Date/Time page
 should say `Hardware clock: 58167 2C0/1`; a set should survive Ctrl-Alt-Del
 and read back under DOS with ASTCLOCK, year included.
-## 72. Satellite 4025CDT, VBE desktop: the keyboard stops after a full-screen app, the mouse does not (OPEN — not reproduced on the tree of 2026-10-21, and THE REPORTING BUILD IS RECONSTRUCTIBLE)
+
+## 72. 386, a 1.6GB IDE drive: listed as IDE0 at 75/16/63, 36MB, and the C/H/S fields will not take typing (OPEN - fix landed, SPEC.md 52.1.7 and 52.13.5.1; awaiting the owner's run of it)
+
+**Symptom.** The owner's new 386 with a 1.6GB drive typed into its BIOS setup
+as 3,148/16/63; the setup accepts it and shows the size as `***`. os8088
+listed no BIOS drive and one IDE drive at 75/16/63, 36MB. Its one partition
+(NTFS, 1,549MB) did show. Retyping the geometry on the Hard Drive page was
+not an option: the fields only moved with `-` and `+`.
+
+**Found.** 75 is the BIOS's own answer: AH=08h has ten bits of cylinder, and
+3,148 less the BIOS's reserved cylinder, modulo 1,024, is 75 - a BIOS that
+predates large-disk translation and cannot print the size either. The heads
+and sectors are the drive's own, so `hd_at_dup` paired the BIOS row with the
+IDE unit, `hd_twins` proved them one disk, and rung 1 took the row with the
+BIOS's geometry (§52.1.1) - one IDE row, no BIOS row. The partition showing
+is consistent: it is read through LBA 0, which needs no geometry. The fields
+were never typeable: §52.13.5 made keys select and nothing more.
+
+**Fix.** A proved pairing takes IDENTIFY's cylinder count when it is past
+1,024, with `HDF_XCYL` (SPEC.md 52.1.7); `hdextlba` holds it and goes red with
+the take skipped. The fields take digits, Backspace, `-` and `+` (SPEC.md
+52.13.5.1); `hddcp` types into the cylinders field and reads the row back.
+
+**To close:** boot the rebuilt system disk on that 386. The Hard Drive page
+should list IDE 0 at 3148x16x63, about 1,549MB. Typing a number into a
+field should replace it, and Backspace should drop a digit.
+
+**Follow-on, the same day:** a typed geometry could not be taken back - it
+was saved TYPED and restored over the probe at every boot. The page now
+says where its geometry came from and has a Detect button that restores the
+probe's answer and forgets the typed one (SPEC.md 52.13.5.2).
+## 73. Satellite 4025CDT, VBE desktop: the keyboard stops after a full-screen app, the mouse does not (OPEN — not reproduced on the tree of 2026-10-21, and THE REPORTING BUILD IS RECONSTRUCTIBLE)
 
 **THE DESKTOP THIS WAS REPORTED ON NO LONGER EXISTS.** The fork's VBE track -
 `VBE.DRV`, `kernel/vbe.inc` and the 1024x768x16 PLANAR mode `0104h` - was
